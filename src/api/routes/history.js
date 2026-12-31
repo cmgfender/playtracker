@@ -289,17 +289,25 @@ export function register(r, app, ctx) {
     if (!rows || !rows.length) throw new HttpError(400, 'Send { rows: [{ title, platform, year | first_played_at/last_played_at, minutes?, status? }] }');
     if (rows.length > 2000) throw new HttpError(400, 'At most 2,000 rows at a time');
     const now = Date.now();
+    const remember = c.body.remember === true;
+    const issue = (i, field) => remember ? {pickIndex:i, field} : undefined;
     // every row is read first: one bad row refuses the batch, saying which
     const read = rows.map((row, i) => {
       const title = givenTitle(row?.title);
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
+      let field = 'hours';
       try {
         const b = { ...row, at_release:false };
+        if (remember && b.year != null && (!Number.isInteger(b.year) || b.year < 1950 || b.year > new Date(now).getFullYear())) {
+          field = 'year';
+          throw new HttpError(400,'Choose a year you played or leave it unknown.');
+        }
         const p = readPlaythrough(db, null, b, {now});
         // New clients distinguish the year played from the year of a
         // milestone. Omission preserves legacy dated playthroughs.
         if (b.status_year !== undefined) {
+          field = 'finish';
           if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
               (b.status_year !== null && b.status_year !== 'end' && !(Number.isInteger(b.status_year) && b.status_year >= Number(b.year)))) {
             throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
@@ -308,22 +316,24 @@ export function register(r, app, ctx) {
         }
         // "played it until 2004": the last year of a remembered play that began in `year`
         if (b.until != null && (c.body.remember !== true || !p.year_only || !Number.isInteger(b.until) || b.until < Number(b.year) || b.until > new Date(now).getFullYear())) {
+          field = 'until';
           throw new HttpError(400,'Choose a last year from the year you started, up to this year.');
         }
         if (b.part != null && (c.body.remember !== true || !p.year_only || !Object.hasOwn(MEMORY_PARTS,b.part))) {
+          field = 'part';
           throw new HttpError(400,'Choose a part of the year, or the whole year.');
         }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
         // your own rating of the game, given with the play (0-10, as PATCH /games takes it)
+        field = 'rating';
         const rating = b.rating == null || b.rating === '' ? null : Number(b.rating);
         if (rating !== null && !(typeof b.rating === 'number' && rating >= 0 && rating <= 10)) throw new HttpError(400,'rating must be a number from 0 to 10');
         return { title, p, rating };
-      } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+      } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`,issue(i,field)); }
     });
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
     const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
       : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
-    const remember=c.body.remember===true;
     const touched=remember ? [] : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
     return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
@@ -334,14 +344,14 @@ export function register(r, app, ctx) {
         if (matches) {
           // (a finish dated in a year holds the play there, unless it was played on after the ending)
           try { dateMemory(p, matches[i].game, {...rows[i],finish_by:Number.isInteger(p.status_year) && !p.kept_playing ? p.status_year : null}, now); }
-          catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
+          catch (err) { if (err instanceof HttpError) err.details = issue(i,err.details?.field || 'hours'); throw err; }
           if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
         }
         // (a finish is dated inside the play: from the year it began to the year its hours end.
         // 'end': in the year the play ends, for a page that cannot know that year itself)
         if (p.status_year === 'end') p.status_year = new Date(p.end).getFullYear();
         if (p.status_year && p.end && p.status_year > new Date(p.end).getFullYear()) {
-          throw Object.assign(new HttpError(400,`Row ${i + 1} (${title}): Confirm the result for the selected year, or leave its date unknown.`),{details:{pickIndex:i}});
+          throw Object.assign(new HttpError(400,`Row ${i + 1} (${title}): Confirm the result for the selected year, or leave its date unknown.`),{details:issue(i,'finish')});
         }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }

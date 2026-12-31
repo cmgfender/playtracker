@@ -257,7 +257,7 @@ export function checkMemories(db, rows, igdb) {
         (row.release_year !== undefined && row.release_year !== game.year))
       throw new HttpError(409, 'The release date changed. Refresh and review ' + game.title + ' again.',{pickIndex});
     const dates = [row.first_played_at,row.last_played_at].filter(v=>v != null && v !== '');
-    if (dates.length && row.year != null) throw new HttpError(400, 'Choose either a year or specific dates for ' + game.title + '.');
+    if (dates.length && row.year != null) throw new HttpError(400, 'Choose either a year or specific dates for ' + game.title + '.', {pickIndex, field:'year'});
     const floor = game.release_on || game.year + '-01-01';
     const invalid = d => {
       const t = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? localDay(d) : new Date(d).getTime();
@@ -265,7 +265,7 @@ export function checkMemories(db, rows, igdb) {
     };
     if (dates.some(invalid) ||
         (row.year != null && (!Number.isInteger(row.year) || row.year < game.year))) {
-      throw new HttpError(400, game.title + ' on ' + PLAYED_ON[game.platform] + ' was released ' + (game.release_on || game.year) + '. Choose that date or later.');
+      throw new HttpError(400, game.title + ' on ' + PLAYED_ON[game.platform] + ' was released ' + (game.release_on || game.year) + '. Choose that date or later.', {pickIndex, field:'year'});
     }
     return {game,record:choice?.record};
   });
@@ -298,6 +298,9 @@ export function dateMemory(p, game, row, now) {
   if (!p.start && !p.end) p.undated = true;
   if (row.year) {
     p.start = localDay(row.year+'-'+String(part ? part[0] : 1).padStart(2,'0')+'-01');
+    if (launch && part && part[1] < Number(game.release_on.slice(5,7))) {
+      throw new HttpError(400, game.title + ' came out on ' + game.release_on + '. Choose a later part of the year.', {field:'part'});
+    }
     if (launch) p.start = Math.max(p.start,localDay(game.release_on));
     const last = new Date(until || row.year, until || !part ? 12 : part[1], 1).getTime()-1;
     // Only from a launch day do many hours run on (launchPlayEnd): nobody chose that day. A year,
@@ -315,7 +318,7 @@ export function dateMemory(p, game, row, now) {
   } else if (!p.start && p.end && game.release_on) {
     p.start = localDay(game.release_on);
   }
-  if (p.start > now) throw new HttpError(400,row.part ? 'That part of the year has not come yet.' : 'This release is still in the future.');
+  if (p.start > now) throw new HttpError(400,row.part ? 'That part of the year has not come yet.' : 'This release is still in the future.', {field:row.part ? 'part' : 'year'});
 }
 
 // A year on a remembered play is a personal recollection. It is separate
