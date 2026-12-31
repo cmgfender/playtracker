@@ -1078,9 +1078,19 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
         });
         box.dataset.kept = ''; // (closing the sheet doesn't lose it, so it doesn't ask)
+        let offering = null;
         box.addEventListener('input', () => {
           addDrafts.set(draftKey, box.value);
           if (namesDown) readNames(); else follow(); // (out of reach: asked again as you type)
+          // The preview just asked for takes the place of the one waiting for a pause in the typing, and
+          // the offer of a new game goes with it. The offer still waits for that pause, on its own.
+          clearTimeout(offering);
+          offering = setTimeout(() => {
+            if (!el.isConnected) return;
+            const was = newTitle;
+            offer();
+            if (newTitle !== was && !picked && !newGame()) show();
+          }, 350);
         });
         const again = el.querySelector('.add-draft');
         if (addDrafts.get(draftKey)?.trim()) {
