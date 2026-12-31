@@ -435,3 +435,46 @@ test('Remember • interrupt a title search and reopen a later catalog page',{sk
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
 });
+
+for (const runtime of ['server','ios']) test('Remember • loading another tab’s draft never writes back the stale search on '+runtime,{skip:skipReason || false},async t=>{
+  const {page,s,rec}=await fixture(t,runtime);
+  const path='/librarian/remember-draft';
+  const find=page.locator('#mem-find');
+  const reload=page.getByRole('button',{name:'Reload newer draft'});
+  const other=async data=>{
+    const {revision}=await s.ok(path);
+    await s.ok(path,{method:'POST',body:{revision,data}});
+    // The old tab is still looking at its last revision.
+    await find.fill('Mario');
+    await reload.click();
+    await waitView(page);
+    await reload.waitFor({state:'hidden'});
+    assert.equal(await find.inputValue(),'');
+  };
+  await page.goto(s.origin+'/librarian/remember');
+  await waitView(page);
+  await other({v:1,route:{ids:[]},platform:'gba',picks:[{ref:'gba:Golden Sun',status:'beaten',hours:'25',open:true}],
+    maybes:['gba:Advance Wars']});
+  const first=page.getByRole('article',{name:'Golden Sun',exact:true});
+  assert.equal(await first.locator('[data-hours]').inputValue(),'25');
+  assert.equal(await page.locator('#mem-system').inputValue(),'gba');
+  const saved=await s.ok(path);
+  assert.equal(saved.data.query,'');
+  assert.deepEqual(saved.data.maybes,['gba:Advance Wars']);
+  // Another device clearing the library cannot clear this browser’s
+  // legacy console bookmark. Neither reload path should bring it back.
+  const bookmark=()=>page.evaluate(()=>localStorage.setItem('vestigo.remember.systems',
+    JSON.stringify({ids:['n64','gba'],active:'n64',positions:{n64:1}})));
+  await bookmark();
+  await other(null);
+  assert.equal((await s.ok(path)).data,null);
+  assert.equal(await page.locator('.mem-resume').count(),0);
+  await bookmark();
+  await page.reload();
+  await waitView(page);
+  assert.equal(await page.locator('.mem-resume').count(),0);
+  assert.equal((await s.ok(path)).data,null);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(rec.consoleErrors.filter(e=>!e.includes('status of 409')),[]);
+});

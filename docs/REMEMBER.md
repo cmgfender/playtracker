@@ -25,7 +25,7 @@ Remember old games saves an unfinished visit in the current library. **Draft sav
 - If you see **Draft not saved**, keep the page open, reconnect and choose **Retry**. A forced close before the library confirms the save can lose the last edit. On older servers, **Only here for this visit** means unsaved choices last only while the page stays open.
 - **Clear draft** asks first. It removes the unfinished visit, including Maybes and browsing progress. Your saved games and hours stay intact. Restoring a different library clears the previous draft.
 
-The optional device bookmark stores only the console list and built-in group numbers for solo libraries. It clears on sign-out or library replacement. Household drafts use the member’s own library.
+Older servers can use a device bookmark for a solo library’s console list and built-in group numbers. When the library supports drafts, its copy takes precedence, even after clearing the draft on another device. The bookmark clears on sign-out or library replacement. Household drafts use the member’s own library.
 
 ## Search or browse one system
 

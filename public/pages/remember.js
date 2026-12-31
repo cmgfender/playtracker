@@ -86,10 +86,12 @@ export async function rememberGames(view, stale) {
   if (revision && !local) {
     state.memoryDraft={picks:new Map(),skipped:new Set(place?.skipped || [])};
     state.memoryLater=new Map();
+    // An empty library draft also wins over this tab’s last visit. Another
+    // device may have cleared the list or replaced the library.
+    state.memorySystems=place?.route;
     if (place) {
       Object.assign(state.memoryDraft,{platform:place.platform,query:place.query,year:place.year,
         by:place.by,touring:place.touring,deciding:place.deciding});
-      state.memorySystems=place.route;
       for (const answer of place.picks) {
         const game=refs.get(answer.ref);
         if (!game) { changed++; continue; }
@@ -133,7 +135,10 @@ export async function rememberGames(view, stale) {
     try { storage = window.localStorage; } catch { /* private browsing */ }
   }
   let previousList = state.memorySystems;
-  if (!previousList && storage) {
+  if (revision && !local && !place) {
+    try { storage?.removeItem(bookmark); } catch { /* unavailable */ }
+  }
+  if (!revision && !previousList && storage) {
     try { previousList = JSON.parse(storage.getItem(bookmark)); } catch { /* missing or corrupt bookmark */ }
   }
   let route = memorySystems(systems,previousList);
@@ -1750,7 +1755,9 @@ export async function rememberGames(view, stale) {
       delete state.memoryDraft;
       delete state.memoryLater;
       delete state.memorySystems;
-      rerender();
+      // A normal refresh restores typed searches and scroll. Here they
+      // belong to the stale tab and could overwrite a newer or empty draft.
+      navigate('/librarian/remember',{replace:true});
     } else trackVisit();
   };
   async function finishVisit(clear) {
