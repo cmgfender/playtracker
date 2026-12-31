@@ -20,6 +20,9 @@ for (const runtime of ['server','ios']) {
     await bond.locator('.mem-copy').waitFor();
     assert.match(await bond.innerText(),/Xbox/);
     await bond.locator('[data-pick=played]').click();
+    await bond.locator('[data-separate]').check();
+    assert.equal(await bond.locator('.mem-copy').innerText(),'This gets a page of its own, apart from the one you have for GoldenEye 007.');
+    await bond.locator('[data-separate]').uncheck();
     await bond.locator('.mem-details summary').click();
     await bond.locator('[data-when]').selectOption('1997');
     await page.getByRole('button',{name:'GameCube',exact:true}).click();

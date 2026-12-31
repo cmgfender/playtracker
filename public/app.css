@@ -4229,6 +4229,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .mem-owned h3 { font-size:1rem; margin:0 }
 .mem-owned .mem-match { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:space-between; min-height:48px; overflow-wrap:anywhere }
 .mem-match span { color:var(--accent-ink); font-size:0.875rem }
+.mem-match small { display:block; font-size:0.875rem; color:var(--muted); line-height:1.45; margin:3px 0 0 }
 .mem-review .mem-line { grid-template-columns:52px minmax(0,1fr) auto; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); margin-top:12px }
 .mem-line [data-edit] { min-height:44px; padding-inline:8px; color:var(--accent-ink) }
 .mem-game p.mem-window,.mem-line p.mem-window { display:grid; min-width:0; gap:2px; background:var(--bg); font-size:0.875rem; line-height:1.4; font-variant-numeric:tabular-nums }

@@ -54,7 +54,7 @@ function timing(g,year,minutes,until,part,finishBy,playYear) {
   return time+(span.startsWith('in ') ? ', all ' : ', spread ')+esc(span)+'.';
 }
 // A game you already have on another system: the play joins its page.
-const otherCopy = (g,labels,apart=false) => g.same && apart ? `<p class="mem-copy">This gets a page of its own, apart from the ${esc(g.same.title)} you have.</p>` :
+const otherCopy = (g,labels,apart=false) => g.same && apart ? `<p class="mem-copy">This gets a page of its own, apart from the one you have for ${esc(g.same.title)}.</p>` :
   g.same ? `<p class="mem-copy">You have ${esc(g.same.title)}${g.same.systems.length ? ' on '+esc(g.same.systems.join(' and ')) : ' already'}. This adds your ${esc(labels[g.platform])} play to the same page.</p>` :
   g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
