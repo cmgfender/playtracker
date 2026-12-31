@@ -145,18 +145,38 @@ const when = (v) => {
   }
   return t(v);
 };
+
+// Totals are snapshots per title, not per trophy set or CSV row. One title
+// counts once both when identifying the player and when adding their hours.
+// Without a title ID, a PSN set ID is still evidence. Keep unknown rows apart.
+const positive = (v) => Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0;
+function highestByTitle(rows, key, field) {
+  const seen = new Map();
+  for (const r of rows || []) {
+    const id = String(r[key] || r.np_communication_id || '').trim().toUpperCase() || r;
+    const old = seen.get(id);
+    if (!old || positive(r[field]) > positive(old[field])) seen.set(id, r);
+  }
+  return [...seen.values()];
+}
+
+function totalByTitle(rows, key, field, scale = 1) {
+  const total = highestByTitle(rows, key, field).reduce((sum, r) => sum + positive(r[field]), 0);
+  return Math.round(total * scale);
+}
+
 /**
  * The synced copies the file can be about. It holds one player's play: with several accounts of a
  * platform here, only the one its games and hours fit is looked at (all of them when there is no telling).
  */
-function ownCopies(db, tables) {
+function ownCopies(db, tables, psRows) {
   const all = db.prepare('SELECT e.id, e.account_id, e.platform, e.ext_id, e.title, e.game_id, e.playtime_min FROM entries e WHERE e.account_id IS NOT NULL').all();
   const titleOf = new Map((tables.games || []).map((g) => [g.uuid, normalizeTitle(String(g.title || ''))]));
   const listed = {
-    steam: (tables.steam_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.appid], minutes: Number(x.playtime_forever) })),
+    steam: highestByTitle(tables.steam_games, 'appid', 'playtime_forever').map((x) => ({ uuid: x.game_uuid, ids: [x.appid], minutes: Number(x.playtime_forever) })),
     xbox: (tables.xbox_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id, x.modern_title_id], minutes: 0 })),
-    psn: (tables.playstation_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.play_duration) * 60 })),
-    nintendo: (tables.nintendo_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.total_played_minutes) })),
+    psn: highestByTitle(psRows, 'title_id', 'play_duration').map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.play_duration) * 60 })),
+    nintendo: highestByTitle(tables.nintendo_games, 'title_id', 'total_played_minutes').map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.total_played_minutes) })),
   };
   const others = new Set();
   for (const [platform, games] of Object.entries(listed)) {
@@ -218,22 +238,29 @@ const ACH_ROWS = {
   },
 };
 
-/** GameTrack's achievement rows per platform: Map(platform -> Map(appid | title id | npCommunicationId -> items)). */
+/** Group achievements and their evidence by platform and app, title or trophy set ID. */
 function achievementRows(tables) {
-  const out = new Map();
+  const out = new Map(), dates = new Map();
   for (const [platform, spec] of Object.entries(ACH_ROWS)) {
-    const m = new Map();
+    const m = new Map(), times = new Map();
     for (const r of tables[spec.table] || []) {
       const k = cell(r, ...spec.key);
       if (!k) continue;
       const it = spec.item(r, k);
+      // One interpretation of the earned flag and timestamp. A row without a
+      // name or ID can still date play, but a locked row never can.
+      if (it.unlocked_at != null) {
+        if (!times.has(k)) times.set(k, []);
+        times.get(k).push(it.unlocked_at);
+      }
       if (!it.id && !it.fallback_id) continue;
       if (!m.has(k)) m.set(k, []);
       m.get(k).push(it);
     }
     out.set(platform, m);
+    dates.set(platform, times);
   }
-  return out;
+  return { rows: out, dates };
 }
 
 /**
@@ -341,15 +368,26 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   };
   const steamOf = by(tables.steam_games, 'game_uuid');
   const xboxOf = by(tables.xbox_games, 'game_uuid');
-  const psOf = by(tables.playstation_games, 'game_uuid');
+  // An older snapshot can omit the title ID. Fill it only when this game
+  // and trophy set name exactly one title. Never guess between editions.
+  const setTitles = new Map();
+  const setKey = (p) => JSON.stringify([p.game_uuid, p.np_communication_id]);
+  for (const p of tables.playstation_games || []) {
+    if (!p.game_uuid || !p.np_communication_id || !p.title_id) continue;
+    const key = setKey(p), id = String(p.title_id).toUpperCase();
+    setTitles.set(key, !setTitles.has(key) || setTitles.get(key) === id ? id : null);
+  }
+  const psRows = (tables.playstation_games || []).map((p) => {
+    const id = !p.title_id && setTitles.get(setKey(p));
+    return id ? { ...p, title_id: id } : p;
+  });
+  const psOf = by(psRows, 'game_uuid');
   const ninOf = by(tables.nintendo_games, 'game_uuid');
   // the diary's play sessions: a day each game was played, and on which platform (GameTrack's source)
   const diaryOf = by((tables.diary || []).filter((d) => /^session$/i.test(d.kind || '') && Number(d.hours_played) > 0), 'game_uuid');
   const playsOf = by(tables.playthroughs, 'game_uuid');
-  const steamAch = by((tables.steam_achievements || []).filter((a) => a.unlock_time), 'steam_game_appid');
-  const xboxAch = by((tables.xbox_achievements || []).filter((a) => a.time_unlocked && /achieved/i.test(a.progress_state || 'Achieved')), 'xbox_game_title_id');
-  const trophies = by((tables.game_trophies || []).filter((a) => a.earn_date && a.earned !== 'false'), 'playstation_game_npid');
-  const achRows = achievementRows(tables);
+  const { rows: achRows, dates } = achievementRows(tables);
+  const unlockDates = (platform, id) => dates.get(platform).get(String(id)) || [];
   const hidden = new Set((tables.hidden_games || []).map((h) => normalizeTitle(h.name)));
   const wishLists = new Set((tables.lists || []).filter((l) => /wish/i.test(`${l.list_type} ${l.list_name}`)).map((l) => l.uuid));
   const wished = new Set((tables.game_lists || []).filter((g) => wishLists.has(g.list_uuid)).map((g) => g.game_uuid));
@@ -416,8 +454,8 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   };
 
   // what Vestigo already tracks
-  const synced = ownCopies(db, tables);
-  const ours = new Set(synced.map((e) => e.id));
+  const synced = ownCopies(db, tables, psRows);
+  const ours = new Map(synced.map((e) => [e.id, e]));
   const mine = (e) => e.account_id == null || ours.has(e.id);
   const byExt = new Map(synced.map((e) => [`${e.platform}:${String(e.ext_id).toUpperCase()}`, e]));
   const ext = (platform, id) => (id ? byExt.get(`${platform}:${String(id).toUpperCase()}`) : undefined);
@@ -494,8 +532,9 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     for (const game of same) {
       const rowsOf = (m) => game.rows.flatMap((g) => m.get(g.uuid) || []);
       const once = (rows, key) => [...new Map(rows.map((r) => [r[key] || r, r])).values()];
+      const steamRows = rowsOf(steamOf), ps = rowsOf(psOf);
       Object.assign(game, {
-        steam: once(rowsOf(steamOf), 'appid'), xbox: rowsOf(xboxOf), ps: once(rowsOf(psOf), 'np_communication_id'),
+        steamRows, steam: once(steamRows, 'appid'), xbox: rowsOf(xboxOf), ps, psSets: once(ps, 'np_communication_id'),
         nin: rowsOf(ninOf), plays: rowsOf(playsOf), diary: rowsOf(diaryOf),
       });
       game.hours = Math.max(...game.rows.map((g) => Number(g.hours_played) || 0));
@@ -532,26 +571,25 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
 
   /** The copies of a game GameTrack knows, one per platform, each with its own minutes. */
   const copiesIn = (game) => {
-    const { steam, xbox, ps, nin, plays, diary } = game;
+    const { steamRows: steam, xbox, ps, nin, plays, diary } = game;
     const copies = new Map();
     const add = (platform, minutes, more = {}) => {
       const had = [...copies.values()].find((c) => familyOf(c.platform) === familyOf(platform));
       if (had) { had.minutes = Math.max(had.minutes, minutes); had.ids = [...new Set([...(had.ids || []), ...(more.ids || [])])]; }
       else copies.set(platform, { platform, minutes, ...more });
     };
-    const sum = (rows, minutes) => Math.round(rows.reduce((a, r) => a + (minutes(r) || 0), 0));
     const times = (rows, key) => rows.map((r) => t(r[key])).filter(Boolean);
     const least = (list) => (list.length ? Math.min(...list) : null);
     const most = (list) => (list.length ? Math.max(...list) : null);
     // the platform's own ids of the titles a copy is made of: an account linked later finds its copy by them
     const idsIn = (list, ...keys) => [...new Set(list.flatMap((r) => keys.map((k) => String(r[k] || '').toUpperCase())).filter(Boolean))].sort();
     // what each platform told GameTrack: minutes, first and last played
-    if (nin.length) add('switch', sum(nin, (n) => Number(n.total_played_minutes)), { listed: true, ids: idsIn(nin, 'title_id'), first: least(times(nin, 'first_played_at')), last: most(times(nin, 'last_played')) });
+    if (nin.length) add('switch', totalByTitle(nin, 'title_id', 'total_played_minutes'), { listed: true, ids: idsIn(nin, 'title_id'), first: least(times(nin, 'first_played_at')), last: most(times(nin, 'last_played')) });
     if (ps.length) {
-      add('psn', sum(ps, (p) => Number(p.play_duration) * 60), { listed: true, ids: idsIn(ps, 'title_id'), first: least(times(ps, 'first_played')), last: most(times(ps, 'last_played')),
-        playCount: sum(ps, (p) => Number(p.play_count)) || undefined });
+      add('psn', totalByTitle(ps, 'title_id', 'play_duration', 60), { listed: true, ids: idsIn(ps, 'title_id'), first: least(times(ps, 'first_played')), last: most(times(ps, 'last_played')),
+        playCount: totalByTitle(ps, 'title_id', 'play_count') || undefined });
     }
-    if (steam.length) add('steam', sum(steam, (s) => Number(s.playtime_forever)), { listed: true, ids: idsIn(steam, 'appid'), first: null, last: most(times(steam, 'last_played')) });
+    if (steam.length) add('steam', totalByTitle(steam, 'appid', 'playtime_forever'), { listed: true, ids: idsIn(steam, 'appid'), first: null, last: most(times(steam, 'last_played')) });
     if (xbox.length) add('xbox', 0, { listed: true, ids: idsIn(xbox, 'title_id', 'modern_title_id'), first: null, last: most(times(xbox, 'last_time_played')) });
     // the game's own hours repeat one of those, or are hours only GameTrack has: Xbox's (it lists no
     // minutes of its own), else what you typed for the platform you own it on
@@ -626,43 +664,53 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
       const { title, norm, steam, xbox, ps, nin, xboxIds, diary } = game;
       const diaryTimes = (source) => diary.filter((d) => !source || (d.source || '').toLowerCase() === source).map((d) => t(d.date)).filter(Boolean);
 
-      // unlock times per platform
-      const steamTimes = steam.flatMap((s) => (steamAch.get(s.appid) || []).map((a) => t(a.unlock_time))).filter(Boolean);
-      const xboxTimes = xboxIds.flatMap((id) => (xboxAch.get(id) || []).map((a) => t(a.time_unlocked))).filter(Boolean);
-      const psTimes = ps.flatMap((p) => (trophies.get(p.np_communication_id) || []).map((a) => t(a.earn_date))).filter(Boolean);
+      // A newly imported copy combines the platform's titles. A linked copy
+      // has an ID of its own and must not inherit dates from another edition.
+      const steamTimes = steam.flatMap((s) => unlockDates('steam', s.appid));
+      const xboxTimes = xboxIds.flatMap((id) => unlockDates('xbox', id));
+      const psTimes = game.psSets.flatMap((p) => unlockDates('psn', p.np_communication_id));
       const timesOf = { steam: steamTimes, xbox: xboxTimes, psn: psTimes };
-
-      // the synced entries this game corresponds to
-      const matched = [];
       const titled = (platform) => namesakes(game).find((x) => x.platform === platform);
-      for (const s of steam) { const e = ext('steam', s.appid); if (e) matched.push([e, steamTimes]); }
-      for (const id of xboxIds) { const e = ext('xbox', id); if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, xboxTimes]); }
-      for (const p of ps) {
-        const e = ext('psn', p.title_id) || titled('psn');
-        if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, psTimes]);
-      }
-      for (const n of nin) {
-        const e = ext('nintendo', n.title_id) || titled('nintendo');
-        if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, []]);
-      }
-      // the diary's sessions date the entry of the platform they came from (all of them, with one)
-      for (const pair of matched) pair[1] = [...pair[1], ...diaryTimes(matched.length === 1 ? null : pair[0].platform)];
-      // achievements: Steam by appid, Xbox by title id, PlayStation by trophy set (else as above);
-      // else the entry the import makes for a title no account here tracks
+      const byEntry = new Map();
+      const match = (entry, times) => {
+        if (!entry) return;
+        if (!byEntry.has(entry.id)) byEntry.set(entry.id, [entry, new Set()]);
+        const found = byEntry.get(entry.id)[1];
+        for (const at of times) found.add(at);
+      };
       for (const s of steam) {
+        const e = ext('steam', s.appid);
+        match(e, unlockDates('steam', s.appid));
         const items = achRows.get('steam').get(s.appid);
-        if (items) achWork.push({ entryId: ext('steam', s.appid)?.id ?? null, platform: 'steam', game, items });
+        if (items) achWork.push({ entryId: e?.id ?? null, platform: 'steam', game, items });
       }
       for (const x of xbox) {
         const ids = [...new Set([x.title_id, x.modern_title_id].filter(Boolean))];
-        const items = ids.flatMap((id) => achRows.get('xbox').get(id) || []);
-        if (items.length) achWork.push({ entryId: ids.map((id) => ext('xbox', id)).find(Boolean)?.id ?? null, platform: 'xbox', game, items });
+        const fallback = ids.map((id) => ext('xbox', id)).find(Boolean);
+        for (const id of ids) {
+          const e = ext('xbox', id) || fallback;
+          match(e, unlockDates('xbox', id));
+          const items = achRows.get('xbox').get(id);
+          if (items) achWork.push({ entryId: e?.id ?? null, platform: 'xbox', game, items });
+        }
       }
-      for (const p of ps) {
-        const items = achRows.get('psn').get(p.np_communication_id);
-        if (!items) continue;
-        const e = npEntry.get(p.np_communication_id) ?? (ext('psn', p.title_id) || titled('psn'))?.id;
-        achWork.push({ entryId: e ?? null, platform: 'psn', game, items });
+      for (const p of ps) match(ext('psn', p.title_id) || titled('psn'), []);
+      for (const p of game.psSets) {
+        const np = p.np_communication_id;
+        const id = npEntry.get(np) ?? (ext('psn', p.title_id) || titled('psn'))?.id;
+        match(ours.get(id), unlockDates('psn', np));
+        const items = achRows.get('psn').get(np);
+        if (items) achWork.push({ entryId: id ?? null, platform: 'psn', game, items });
+      }
+      for (const n of nin) match(ext('nintendo', n.title_id) || titled('nintendo'), []);
+      // A diary row names only its platform. With multiple copies on that
+      // platform, it cannot say which title to date.
+      const matched = [...byEntry.values()].map(([e, times]) => [e, [...times]]);
+      const perPlatform = new Map();
+      for (const [e] of matched) perPlatform.set(e.platform, (perPlatform.get(e.platform) || 0) + 1);
+      for (const pair of matched) {
+        if (perPlatform.get(pair[0].platform) > 1) continue;
+        pair[1] = [...pair[1], ...diaryTimes(matched.length === 1 ? null : pair[0].platform)];
       }
       const timed = matched.filter(([e]) => e.playtime_min > 0);
       for (const [e, unlocks] of matched) {
