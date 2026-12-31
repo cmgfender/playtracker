@@ -249,4 +249,35 @@ for (const runtime of ['server','ios']) {
     assert.equal(s.minutes(),240);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
+
+  test(runtime+' • a play split off stays off, and a third console joins the first page, not one of its own', async t => {
+    const s = await setup(t,runtime);
+    const T = 'Mortal Kombat II', page = title => s.db.prepare('SELECT game_id g FROM entries WHERE playtime_min=?').get(title).g;
+    s.sync(s.account('steam'),[{ extId:'1', title:T, playtimeMin:50 }]);
+    await s.ok(bulk,save({ title:T, platform:'snes', minutes:100 }));
+    await s.ok('/entries/'+s.db.prepare('SELECT id FROM entries WHERE playtime_min=100').get().id+'/split',post({}));
+    s.sync(s.account('xbox'),[{ extId:'9', title:T, playtimeMin:7 }]);
+    await s.ok(bulk,save({ title:T, platform:'genesis', minutes:9 }));
+    assert.equal(s.games().length,2);
+    assert.deepEqual([50,7,9].map(page),[1,1,1]);
+    assert.notEqual(page(100),1);
+    // the page 1.3.1 made for the third console, beside those two
+    s.db.prepare("INSERT INTO games(title,norm_title,merge_locked,created_at,updated_at) VALUES (?,?,1,0,0)").run(T+' (Genesis / Mega Drive)','mortal kombat 2 genesis');
+    const third = s.db.prepare('SELECT max(id) id FROM games').get().id;
+    s.db.prepare('UPDATE entries SET game_id=?,title=? WHERE playtime_min=9').run(third,T+' (Genesis / Mega Drive)');
+    s.db.prepare('DELETE FROM settings WHERE key=?').run(PAGES_JOINED);
+    assert.equal(joinSplitPages(s.db),1);
+    assert.deepEqual([50,7,9].map(page),[1,1,1]);
+    assert.equal(s.games().length,2);
+    assert.equal(s.minutes(),166);
+  });
+
+  test(runtime+' • two pages that may be different games of one name are not guessed between', async t => {
+    const s = await setup(t,runtime);
+    const T = 'Space Taxi Quest';
+    for (let i = 0; i < 2; i++) await s.ok('/games',post({ title:T, merge:false }));
+    igdbOf(s,[record(77,T,2001,[21])]);
+    const g = (await s.ok('/librarian/discover?platform=gamecube&q='+encodeURIComponent(T))).items[0];
+    assert.equal(g.same,undefined);
+  });
 }

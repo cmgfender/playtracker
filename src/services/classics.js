@@ -1,6 +1,6 @@
 import { fixedPart, knownPart, launchPart, periodBounds, validPart } from '../../public/memory-periods.js';
 import { catalog, yearless } from './franchises/catalog.js';
-import { releaseOf, splitSystem, versionYears, portOf } from './franchises/parts.js';
+import { releaseOf, splitSystem, onlyGame, versionYears, portOf } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
 import { LAUNCH, END } from './playoptions.js';
@@ -201,7 +201,8 @@ function knownGames(db, owned, only) {
       // One page holds a game's play on every system. Games you keep apart or hid stay as they are.
       // (a page Vestigo named after its console is locked against other releases, not against this one)
       if (!prev.hidden && !prev.apart && (!prev.locked || splitSystem(prev.title).system) && sameGame(g,prev,g.title)) {
-        if (!joins.has(prev.id)) joins.set(prev.id,{id:prev.id,title:prev.title,igdb_id:prev.igdb_id,locked:prev.locked,systems:new Set()});
+        if (!joins.has(prev.id)) joins.set(prev.id,{id:prev.id,title:prev.title,igdb_id:prev.igdb_id,locked:prev.locked,sure:true,systems:new Set()});
+        if (!(prev.release && prev.release===g.release) && !(g.igdb_id && prev.igdb_id===g.igdb_id) && !onlyGame(g.title)) joins.get(prev.id).sure=false;
         if (copyLabel(p) && p!=='other') joins.get(prev.id).systems.add(copyLabel(p));
       }
       if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
@@ -212,9 +213,12 @@ function knownGames(db, owned, only) {
     }
     let same = [...joins.values()].filter(x=>!apart.has(x.id));
     if (same.some(x=>!x.locked)) same = same.filter(x=>!x.locked);
-    if (same.length>1 && g.igdb_id) same = same.filter(x=>x.igdb_id===g.igdb_id);
-    same = same.length===1 ? same[0] : null;
-    if (same) possible.delete(same.id);
+    if (same.length>1 && g.igdb_id && same.some(x=>x.igdb_id===g.igdb_id)) same = same.filter(x=>x.igdb_id===g.igdb_id);
+    // Two pages of this very game (one split off by hand, or a double): the play goes on the first of
+    // them, not on a third. Two that only share its name stay a question.
+    const twins = same.length>1 && same.every(x=>x.sure) ? same : same.length===1 ? same : [];
+    same = twins.length ? twins.reduce((a,b)=>a.id<b.id ? a : b) : null;
+    for (const x of twins) possible.delete(x.id);
     if (possible.size) same = null;
     return {...g,...(same ? {same:{id:same.id,title:same.title,systems:[...same.systems].sort()}} : {}),...(related.size ? {also_on:[...related].sort()} : {}),
       ...(possible.size ? {possible:[...possible.values()].sort((a,b)=>a.id-b.id)} : {})};

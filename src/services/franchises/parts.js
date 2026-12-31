@@ -112,6 +112,8 @@ export function versionYears(title) {
   const v = catalog().byKey.get(normalizeTitle(yearless(title || '')));
   return v?.length > 1 && !v[0].f.plain_titles ? v.map(x => x.e.year) : null;
 }
+/** The series list has this name, for one game only. */
+export const onlyGame = (title) => catalog().byKey.get(normalizeTitle(yearless(title || '')))?.length === 1;
 /** Of the games of that name, the one a console's release can be: the only one out by then. Donkey Kong
  * on the NES in 1986 is the one of 1981, not of 1994. Null when it could be several. */
 export function portOf(title, year) {
