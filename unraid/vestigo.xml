@@ -40,6 +40,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Opening Vestigo in dark mode no longer starts light when the server is slow to answer.&#xD;
 - In the iPhone app, pulling a game's page down shows more of its art instead of a hard edge, and a page opened from search starts at its top.&#xD;
 - Syncs that find new play, status changes and mood searches are faster in large libraries.&#xD;
+- A game with one copy and assumed hours no longer says 2 copies, old consoles go by their names in the Trophy case and Duplicates, and a yearly goal the year has no hours left for is not offered.&#xD;
 - Yamtrack gets titles and notes as you wrote them, and no dates from copies you stopped counting.&#xD;
 - Chess.com: live games that came after years of only daily games are read.&#xD;
 - Notion, Airtable, Obsidian and similar lists name the platform of games from Epic, GOG and other stores, and of games logged by hand. A game known only by its year no longer gets December 31 as its last day. These games are sent once more.&#xD;
