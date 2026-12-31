@@ -37,7 +37,9 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 A small release of bug fixes and faster pages and syncs. Its main focus is **Remember old games**: start from the consoles you had, mark what you beat, set others aside as a Maybe and continue another day ([Tutorial 6](#6-add-the-games-you-grew-up-with)).
 
-It also adds **Back to defaults** in Settings, a Library sort by when you started each game, the hours in at each achievement, and an export for Ryot. There is nothing special to do when you update, and 1.3.0 can still open the library if you go back. The full list is in **System › Release notes** in the app.
+It also adds **Back to defaults** in Settings, a Library sort by when you started each game, the hours in at each achievement, and an export for [Ryot](#7-bring-in-your-history-from-another-app), with a **New since** day so later files hold only what is new. The Home Assistant integration is now in the HACS store, so there is no custom repository to add ([store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)).
+
+Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml). There is nothing special to do when you update, and 1.3.0 can still open the library if you go back. The full list is in **System › Release notes** in the app.
 
 ## What's new in 1.3.0
 
@@ -677,7 +679,7 @@ If you turn on only one, make it **Sign-ins about to end**. It warns you a week 
 ### 16. Connect Home Assistant or a dashboard
 
 **Home Assistant**
-1. In HACS, add [vestigo-homeassistant](https://github.com/cmgfender/vestigo-homeassistant) as a custom repository, install **Vestigo** and restart.
+1. In HACS, search for **Vestigo** ([open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)), choose **Download** and restart Home Assistant. Its code is in [vestigo-homeassistant](https://github.com/cmgfender/vestigo-homeassistant).
 2. Under **Settings › Devices & services**, add Vestigo. It usually finds your server and shows six letters.
 3. In Vestigo, open **Settings › Home Assistant**, type the letters and choose **Connect**. Allow changes if you want to start the timer or log play from there.
 
@@ -1420,7 +1422,7 @@ Yes, through a Nintendo Account sign-in, using the play history the Nintendo Sto
 Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy (Epic too, once connected there), Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
-Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
+Yes. Vestigo is in the HACS store: search for it there, or [open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration). Download it, restart Home Assistant and add Vestigo under **Settings › Devices & services**, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
 
 **Is there an iPhone or Apple TV app?**
 Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) runs on iPhone, iPad and Apple TV, with your server or without one. The paywalls are removed, so every feature is open. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).

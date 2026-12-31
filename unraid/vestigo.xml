@@ -41,6 +41,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
 - Library: sort by when you started each game, with Recently started.&#xD;
 - A game's unlock timeline says how many hours in each achievement came.&#xD;
+- Home Assistant: Vestigo is in the HACS store. Search for it there, with no custom repository to add.&#xD;
 - Nintendo play uploaded several days late goes on the days it was played, a Steam game left running for more than half a day keeps its dates, and a session no longer runs into the next game. Play already recorded stays where it is.&#xD;
 - Checkup: leaving right after pressing Later no longer shows an error. Diagnostics says why when it can't be made.&#xD;
 - Leaving Settings right after changing something no longer shows a red error. The change was saved, and still is.&#xD;

@@ -5,7 +5,7 @@ import { BRAND } from '../brand.js';
 import { card } from './reporting.js';
 import { gamePicker } from './shared.js';
 
-const HACS = 'https://github.com/cmgfender/vestigo-homeassistant';
+const HACS = 'https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration'; // its listing in the store, opened in their own Home Assistant
 const NOT_HEARD = 30 * 60_000; // the integration reads the server every few minutes
 
 const heard = (home) => Math.max(0, ...home.keys.map((k) => k.last_used_at || 0));
@@ -52,7 +52,7 @@ function connected(home) {
 
 function connect(paired = false) {
   return `<ol class="ha-steps">
-      <li>In Home Assistant, open HACS, add <a class="link" href="${HACS}" target="_blank" rel="noopener">vestigo-homeassistant</a> as a custom repository, install ${BRAND.name} and restart.</li>
+      <li>In Home Assistant, open HACS and search for ${BRAND.name}, or <a class="link" href="${esc(HACS)}" target="_blank" rel="noopener">open its store listing</a>. Choose Download, then restart Home Assistant.</li>
       <li>Under Settings › Devices &amp; services, add ${BRAND.name}. It usually finds this server on its own.</li>
       <li>Enter the six letters from Home Assistant below.</li>
     </ol>

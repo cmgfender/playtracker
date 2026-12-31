@@ -3041,7 +3041,7 @@ html.in-app .more-feature .chev { color: var(--dim); }
   html.in-app .modal.palette #pal-q { height: auto; min-height: 40px; padding-block: 6px; }
 }
 /* iOS has no hover: a button tapped (then focused again when a sheet closes) doesn't stay grey */
-html.in-app .btn.ghost:is(:hover, :focus):not(:active):not(:focus-visible) { background: transparent; }
+html.in-app .btn.ghost:is(:hover, :focus):not(:active, :focus-visible, [aria-pressed="true"]) { background: transparent; }
 /* at the accessibility sizes Back is the chevron alone, as UIKit drops a long back title */
 html.in-app.big-type .top-back .bl { display: none; }
 /* keyboard up in a sheet: the field you type in comes first; the how-to line steps aside and the buttons
@@ -4649,7 +4649,7 @@ html.in-app .hero .badge { background: var(--panel2); }
 :root.in-app :is(.card, .kpi) { box-shadow: none; }
 /* buttons: capsules, tinted words on a quiet fill; one filled button leads */
 html.in-app .btn { border-radius: 99px; }
-html.in-app .btn:not(.primary, .danger, .ghost, .icon, .on, [aria-pressed="true"]) { color: var(--accent-ink); }
+html.in-app .btn:not(.primary, .danger, .ghost, .icon, .on, [aria-pressed="true"], [aria-current]) { color: var(--accent-ink); }
 html.in-app .btn.primary { box-shadow: none; }
 html.in-app .btn:active { transform: none; opacity: .6; }
 html.in-app .modal .mf .btn { border-radius: 99px; }
@@ -4973,7 +4973,7 @@ html.in-app textarea.input { resize: none; field-sizing: content; max-height: 50
 /* what to pick in a sheet: filled, not outlined */
 @media not (prefers-contrast: more) { html.in-app .ap-opt:not(.pick) { border-color: transparent; background: var(--panel2); } html.in-app .set-alert { border-color: transparent; } }
 /* a button without a fill is in the tint, and its words start where the text above them does */
-html.in-app .main .btn.ghost:not(.icon, .danger, .hero-act *) { color: var(--accent-ink); }
+html.in-app .main .btn.ghost:not(.icon, .danger, .hero-act *, [aria-pressed="true"]) { color: var(--accent-ink); }
 html.in-app :is(#g-story-more, #log-clear) { margin-left: -14px; }
 html.in-app .acct-acts .btn { justify-content: center; }
 html.in-app .acct-acts .btn.ghost { background: var(--panel2); }
