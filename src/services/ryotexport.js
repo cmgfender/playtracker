@@ -22,7 +22,7 @@
 // and the game's place in the file. Two files with a game in the same place would be one playthrough, and
 // the smaller number would add nothing: so each later file names its own (tried on Ryot, Dec 2026).
 import { GAME_PLAYED } from './stats.js';
-import { DATE_FIELDS, completedByAchievements, dayOf } from './statusdates.js';
+import { DATE_FIELDS, STAMP_DAYS, completedByAchievements, dayOf } from './statusdates.js';
 import { playedOn } from './playedon.js';
 
 const DAY = 86_400_000;
@@ -52,8 +52,8 @@ function eventsOf(g, now, since) {
   const events = [];
   const whole = !since || g.added >= since;
   // a year or a month counts from its first day: '2026' is not surely after March 2026
-  // without a day, only a game changed and played since then can have been finished since
-  const endedSince = !!state?.date && (g[state.date] ? `${g[state.date]}-01-01`.slice(0, 10) >= since : g.changed >= since && g.minutesSince > 0);
+  // a status set within STAMP_DAYS of play dates itself: without a day, only a change later than that can be the end
+  const endedSince = !!state?.date && (g[state.date] ? `${g[state.date]}-01-01`.slice(0, 10) >= since : g.changed >= since && g.lastSince && g.lastSince < g.datedFrom);
   const run = since ? { sourceRun: `vestigo-${now}` } : {};
   const news = whole || (state?.date ? endedSince : state?.slug !== 'backlog' && g.minutesSince > 0);
   if (!news) {
@@ -108,8 +108,8 @@ export function ryotHistory(db, { recentFrom, since = null, now = Date.now() }) 
     c.systems.add(['other', 'steam'].includes(system.platform) ? null : system.label);
   }
   const recent = new Set(db.prepare('SELECT DISTINCT game_id FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND minutes > 0 AND day >= ?').all(recentFrom).map((r) => r.game_id));
-  const lately = new Map(!since ? [] : db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes FROM play_days p JOIN entries e ON e.id = p.entry_id
-    WHERE p.excluded = 0 AND p.estimated IN (0, 1) AND e.ext_id NOT LIKE 'assumed:%' AND p.day >= ? GROUP BY p.game_id`).all(since).map((r) => [r.game_id, r.minutes]));
+  const lately = new Map(!since ? [] : db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, MAX(p.day) last FROM play_days p JOIN entries e ON e.id = p.entry_id
+    WHERE p.excluded = 0 AND p.estimated IN (0, 1) AND e.ext_id NOT LIKE 'assumed:%' AND p.day >= ? GROUP BY p.game_id`).all(since).map((r) => [r.game_id, r]));
   const at = new Date(now).toISOString();
   const unlocked = completedByAchievements(db);
   const kept = new Map();
@@ -119,7 +119,8 @@ export function ryotHistory(db, { recentFrom, since = null, now = Date.now() }) 
     const minutes = c?.minutes || 0;
     const system = c?.systems.size === 1 ? [...c.systems][0] : null;
     const events = eventsOf({ ...g, completed_on: g.completed_on || (unlocked.has(g.id) ? dayOf(unlocked.get(g.id).at) : null), minutes, system, recent: recent.has(g.id),
-      added: dayOf(g.created_at), changed: dayOf(g.updated_at), rated: g.rated_at ? dayOf(g.rated_at) : '', minutesSince: lately.get(g.id) || 0 }, at, since);
+      added: dayOf(g.created_at), changed: dayOf(g.updated_at), rated: g.rated_at ? dayOf(g.rated_at) : '', minutesSince: lately.get(g.id)?.minutes || 0,
+      lastSince: lately.get(g.id)?.last, datedFrom: dayOf(g.updated_at - STAMP_DAYS * DAY) }, at, since);
     if (!events) continue;
     if (!g.igdb_id) { unmatched++; continue; }
     // two games of yours can be one game on IGDB: the one played most speaks for it

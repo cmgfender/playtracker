@@ -132,17 +132,17 @@ test('since a day: only what is new from then on, with only the time played sinc
   // played on after the end: the hours alone, dated before it, so Ryot keeps it finished, once
   play(add('Since replayed', { igdb: 711, status: 'beaten', beaten_on: '2025-05-05', copies: [{ minutes: 400 }] }), '2026-12-02', 60);
   play(add('Since replayed, no day', { igdb: 712, status: 'dropped', copies: [{ minutes: 400 }] }), '2026-12-02', 70);
-  // no day given, but the status was set and it was played since: finished since
-  play(add('Since finished, no day', { igdb: 713, status: 'beaten', copies: [{ minutes: 400 }], updated_at: Date.parse('2026-12-03T12:00:00') }), '2026-12-02', 80);
+  // the same, with a note written since: a status set that soon after play would have dated itself
+  play(add('Since replayed, edited', { igdb: 713, status: 'beaten', copies: [{ minutes: 400 }], updated_at: Date.parse('2026-12-03T12:00:00') }), '2026-12-02', 80);
   const items = ryotHistory(db, { recentFrom: '2026-12-16', since: '2026-12-01', now: NOW }).items.filter((i) => i.title.startsWith('Since'));
   const brief = Object.fromEntries(items.map((i) => [i.title, i.events.map((e) => [e.eventSchemaSlug, e.properties.timeSpent ?? e.properties.rating])]));
   assert.deepEqual(brief, {
     'Since added': [['complete', 800], ['review', 70]],
     'Since finished': [['complete', 30]],
-    'Since finished, no day': [['complete', 80]],
     'Since playing': [['progress', 100]],
     'Since rated': [['review', 90]],
     'Since replayed': [['progress', 60]],
+    'Since replayed, edited': [['progress', 80]],
     'Since replayed, no day': [['progress', 70]],
   });
   const event = (title) => items.find((i) => i.title === title).events[0];
@@ -152,6 +152,11 @@ test('since a day: only what is new from then on, with only the time played sinc
   for (const i of items) for (const e of i.events) assert.equal(e.properties.sourceRun, e.eventSchemaSlug === 'review' ? undefined : `vestigo-${at}`, i.title);
   assert.ok(read().items.every((i) => i.events.every((e) => !e.properties.sourceRun)), 'the whole library needs no name');
   assert.equal(read().items.filter((i) => i.title.startsWith('Since')).length, 13, 'without a day, everything');
+
+  // over a month after the last play a status gets no date: then the change is the end
+  play(add('Later finished, no day', { igdb: 714, status: 'beaten', copies: [{ minutes: 400 }], updated_at: Date.parse('2026-12-20T12:00:00') }), '2026-10-05', 90);
+  const later = ryotHistory(db, { recentFrom: '2026-12-16', since: '2026-10-01', now: NOW }).items.find((i) => i.title === 'Later finished, no day');
+  assert.deepEqual(later.events.map((e) => [e.eventSchemaSlug, e.properties.timeSpent, e.properties.dateUnknown]), [['complete', 90, true]]);
 
   const r = await fetch(`${base}/export/ryot?since=2026-12-01`);
   assert.match(r.headers.get('content-disposition'), /filename="vestigo-ryot-since-2026-12-01\.json"/);
