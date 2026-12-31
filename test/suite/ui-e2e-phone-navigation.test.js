@@ -102,7 +102,7 @@ describe('moving around in the iPhone app', UI, () => {
       await waitUntil(() => page.evaluate(() => window.scrollY === 0), { message: 'to its top' });
       assert.match(page.url(), /\/sessions$/);
       await h.send({ tap: '/stats' });
-      await page.waitForURL('**/stats');
+      await page.waitForURL((url) => url.pathname === '/stats');
     } finally { await h.close(); }
   });
 
