@@ -28,13 +28,19 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
   <Changes>### 1.3.1 (2026-12-31)&#xD;
 - A small release of bug fixes and faster pages and syncs. Its main focus is Remember old games.&#xD;
-- Remember old games: start from the consoles you had, or paste a list of them, and mark the games you beat. No dates or hours are needed. Set a game aside as a Maybe, stop when you like and continue later.&#xD;
-- Remember old games also finds a game by title, nickname or clue on every system at once, and takes a month, a season or "got it for Christmas" as an answer.&#xD;
-- In Remember old games, a game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
+- Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
+#### Remember old games&#xD;
+- Start from the consoles you had, or paste a list of them, and mark the games you beat. No dates or hours are needed. Set a game aside as a Maybe, stop when you like and continue later.&#xD;
+- Find a game by title, nickname or clue on every system at once, and answer with a month, a season or "got it for Christmas".&#xD;
+- A game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
+#### Export your games to Ryot&#xD;
+- Download the file for Ryot in Settings › Export &amp; backups, then import it in Ryot as Media history (JSON).&#xD;
+- It holds each game's status, hours, dates, console, rating and notes. Only games with an IGDB match can be sent, and hidden games stay out.&#xD;
+- Import it once. A second import makes Ryot add everything again.&#xD;
+#### Also new, and fixed&#xD;
 - Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
 - Library: sort by when you started each game, with Recently started.&#xD;
 - A game's unlock timeline says how many hours in each achievement came.&#xD;
-- Export your games to a file that Ryot imports, in Settings › Export &amp; backups.&#xD;
 - Nintendo play uploaded several days late goes on the days it was played, a Steam game left running for more than half a day keeps its dates, and a session no longer runs into the next game. Play already recorded stays where it is.&#xD;
 - Checkup: leaving right after pressing Later no longer shows an error. Diagnostics says why when it can't be made.&#xD;
 - Leaving Settings right after changing something no longer shows a red error. The change was saved, and still is.&#xD;

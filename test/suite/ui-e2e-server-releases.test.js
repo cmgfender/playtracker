@@ -68,7 +68,7 @@ test('a newer version shows separate notes, and remote markup stays text',ui,asy
   await visit('/system?release-notes');
   await check.click();
   await panel.getByRole('heading',{name:'Latest release · 99.0.0'}).waitFor();
-  assert.equal(await panel.locator('.release-copy img, .release-copy a').count(),0);
+  assert.equal(await panel.locator('.release-copy img, .release-copy > :not(details) a').count(),0);
   assert.equal(await panel.getByRole('heading',{name:'Fixed',exact:true}).count(),1);
   assert.equal(await panel.getByText('Maps work offline').count(),1);
   assert.ok(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));
@@ -78,6 +78,22 @@ test('a newer version shows separate notes, and remote markup stays text',ui,asy
   await panel.getByRole('heading',{name:'Latest release · 99.0.0'}).waitFor();
   assert.deepEqual(rec.external,[]);
   assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('notes link to a feature request, and to nowhere outside the repository',ui,async t=>{
+  const {visit,panel,check,guard,version}=await open(t,360);
+  const own='https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml';
+  await visit('/system?release-notes');
+  assert.equal(await panel.locator('.release-copy').getByRole('link',{name:'Open a feature request'}).getAttribute('href'),own);
+  const bad=['https://example.com/','https://github.com/cmgfender/playtracker.evil/','https://github.com.evil/cmgfender/playtracker/','https://github.com/cmgfender/playtracker/"onclick="alert(1)','http://github.com/cmgfender/playtracker/'];
+  globalThis.fetch=async (url,options)=>String(url).startsWith('https://api.github.com/')
+    ? Response.json({tag_name:'v'+version,body:`Before **[Ask](${own})** after\n`+bad.map(x=>`- [Bad](${x})`).join('\n')+`\n- ![Picture](${own})`}) : guard.real(url,options);
+  await check.click();
+  const links=panel.locator('.release-copy a');
+  await links.filter({hasText:'Ask'}).waitFor();
+  assert.equal(await links.count(),1);
+  assert.equal(await panel.locator('.release-copy p').innerText(),'Before Ask after');
+  assert.equal(await panel.locator('.release-copy img').count(),0);
 });
 
 test('an on-device iPhone library does not offer server updates',ui,async t=>{

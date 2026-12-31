@@ -16,7 +16,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 **New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
 
-**Updating?** See [what's new in 1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130).
+**Updating?** See [what's new in 1.3.1](#whats-new-in-131). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Use it with your server, or with a library on your iPhone or iPad. The paywalls are removed: every feature is open, on Apple TV too. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
@@ -24,7 +24,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | | |
 |---|---|
-| **Start** | [What's new in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
+| **Start** | [What's new in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
 | **Learn** | [How it all works](#how-it-all-works) · [Tutorials](#tutorials) · [When something looks wrong](#when-something-looks-wrong) · [Every setting](#every-setting) · [FAQ](#faq) |
 | **Bring in your play** | [Connecting platforms](#connecting-platforms) · [Importing history](#importing-history) · [Screenshots and clips](#screenshots-and-clips) |
 | **How it decides** | [Your existing playtime](#smart-handling-of-your-existing-playtime) · [How sessions are computed](#how-sessions-are-computed) · [IGDB](#game-metadata-from-igdb-optional) · [Steam reviews](#steam-reviews) |
@@ -32,6 +32,12 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 | **Run it** | [Configuration](#configuration) · [Logs and diagnostics](#logging-errors--diagnostics) · [Big libraries](#big-libraries) · [Small machines](#small-machines) · [Development](#development) |
 | **The apps** | [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Help test them](#help-test-ios-and-apple-tv) |
 | **More guides** | [Households](docs/HOUSEHOLDS.md) · [Remember old games](docs/REMEMBER.md) · [What each platform reports](docs/PLATFORMS.md) · [Privacy](docs/PRIVACY.md) |
+
+## What's new in 1.3.1
+
+A small release of bug fixes and faster pages and syncs. Its main focus is **Remember old games**: start from the consoles you had, mark what you beat, set others aside as a Maybe and continue another day ([Tutorial 6](#6-add-the-games-you-grew-up-with)).
+
+It also adds **Back to defaults** in Settings, a Library sort by when you started each game, the hours in at each achievement, and an export for Ryot. There is nothing special to do when you update, and 1.3.0 can still open the library if you go back. The full list is in **System › Release notes** in the app.
 
 ## What's new in 1.3.0
 
@@ -81,7 +87,7 @@ Connect as many accounts as you like, and each syncs on its own ([what each one 
 - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two accounts have is one page with the sum.
 - **Imports:** bring in what other apps know, from Playnite, GOG Galaxy, RetroArch, Batocera, LaunchBox, Heroic, Lutris, HowLongToBeat, GameTrack, Call of Duty, World of Warcraft and more, or from any spreadsheet. A preview shows the hours before anything is saved ([the full list](#importing-history)).
 - **By hand:** type what you played the way you'd say it, or add a game with where you played it and the hours you had: over a year or period (an N64 game played 1997 to 1998), on exact dates, or undated when you are not sure. Vestigo looks the title up in your library and on IGDB as you type.
-- **Remember old games:** pick one of 88 consoles and computers and choose Played or Beat it from a list. 656 games are built in, and IGDB adds the rest.
+- **Remember old games:** pick the consoles and computers you had, from 88, and choose Played, Beat it or Maybe for each game. Your picks wait as a draft until you save. 658 games are built in, and IGDB adds the rest.
 - **Play timer:** for play no platform reports (a retro console, a handheld emulator, a friend's PlayStation). Start it from Add play, a game's ⋯ menu or search, pause it, and stop it from any device: the time becomes a session with exact times. It runs on the server, so it survives a closed tab or a restart. A game a linked account already counts asks first, so nothing is counted twice.
 
 ### Turning totals into sessions
@@ -501,14 +507,14 @@ The timer runs on the server, so you can close the page. If you forget it overni
 
 ### 6. Add the games you grew up with
 
-<img src="docs/screenshots/guide-remember.png" alt="Remember old games: Nintendo 64 games with Played, Beat it and Skip" width="100%">
+<img src="docs/screenshots/guide-remember.png" alt="Remember old games: choosing the systems you played on, with SNES, Nintendo 64 and GameCube picked" width="100%">
 
 **Many at once**
-1. Open **Library › Tidy up › Remember old games** and pick a console. There are 88.
-2. Go down the list and choose **Played** or **Beat it** for each one you remember, or **Skip**.
-3. Two questions follow, and you can leave both. **When did you play?** takes a year, **When it came out** or **Not sure**. **How many hours?** takes a number, and offers the usual time to beat the game when it knows it.
-4. **More** has the finer points: the part of the year, until when, whether you kept playing after you beat it, and whether you got 100%.
-5. Open **Review**, check your choices and save. One **Undo** takes back the whole batch.
+1. Open **Library › Tidy up › Remember old games** and choose **Choose my systems**. Pick the consoles you had, from 88, or paste a list of them. To find one game, type its title, a nickname or a clue instead.
+2. Choose **Played** or **Beat it** for each game you remember. **Maybe** sets one aside for later.
+3. You can stop there. **Add time & details** on a game takes when you played (a year, a month, a season, "got it for Christmas" or not sure), how many hours, and your rating. It offers the usual time to beat the game when it knows it.
+4. Leave whenever you like. Your picks are a draft, and **Continue** brings you back to the same place.
+5. Open **Review**, check your choices and save. Nothing is in your library before that, and one **Undo** takes back the whole batch.
 
 **One game, in detail**
 1. If you have the game already, open it and choose **Add past play**. It asks in three steps, or you can type it in your own words.
@@ -1447,7 +1453,7 @@ It was renamed Vestigo. Existing installs keep updating with nothing to change: 
 
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
 - Everything else: info@charleschuckcharlie.com
-- Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+- Ideas: [open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml). Bugs can go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
 - Unraid users: the [support thread on the Unraid forum](https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/).
 - Unraid: the Community Apps listing links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
 

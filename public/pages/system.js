@@ -51,7 +51,18 @@ export async function apidocs(view, stale) {
 // System: health, error log, API usage, diagnostics
 // =====================================================================
 // The template and GitHub both use Markdown. Keep headings and lists, but
-// never interpret remote HTML, image addresses or link targets.
+// never interpret remote HTML, image addresses or link targets. The one
+// exception is a page of Vestigo's own repository, such as a feature request.
+const OWN_PAGE = /^https:\/\/github\.com\/cmgfender\/playtracker\/[\w./?=&#-]*$/;
+function noteText(text) {
+  const parts = text.replaceAll('**', '').split(/(!?\[[^[\]]+\]\([^)]+\))/);
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return esc(part);
+    const [, image, label, url] = /^(!?)\[([^[\]]+)\]\(([^)]+)\)$/.exec(part);
+    return image || !OWN_PAGE.test(url) ? esc(label)
+      : `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}${icon('external','ic-inline')}</a>`;
+  }).join('');
+}
 function noteBody(text, version) {
   if (!text) return '<p class="muted">No notes are included for this version.</p>';
   const lines = [];
@@ -66,8 +77,7 @@ function noteBody(text, version) {
     const title = line.replace(/^(?:#{1,6}|[-*+])\s+/, '');
     if (heading && (title === 'Vestigo ' + version || title === version)) continue;
     const tag = bullet ? 'li' : heading ? 'h3' : 'p';
-    const copy = title.replace(/!?\[([^[\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '');
-    lines.push(`<${tag}>${esc(copy)}</${tag}>`);
+    lines.push(`<${tag}>${noteText(title)}</${tag}>`);
   }
   if (list) lines.push('</ul>');
   return lines.join('');
