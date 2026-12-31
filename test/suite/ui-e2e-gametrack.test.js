@@ -28,7 +28,25 @@ describe('Vestigo web UI, GameTrack profile', { skip: skipReason || false }, () 
       await page.goto(`${S.origin}/settings#gametrack`);
       await waitView(page);
       const pane = page.locator('#gametrack');
+      // A zero-match preview used to save the wrong account automatically.
+      let release;
+      const delayed = new Promise(resolve => { release = resolve; });
+      const check = '**/gametrack/check';
+      await page.route(check, async route => {
+        await delayed;
+        await route.fulfill({json:{username:'old',games:0,titles:[]}});
+      }, {times:1});
+      const request = page.waitForRequest(check);
+      const response = page.waitForResponse(check);
+      await pane.getByLabel('GameTrack username').fill('old');
+      await pane.getByRole('button', {name:'Connect'}).click();
+      await request;
       await pane.getByLabel('GameTrack username').fill('private');
+      release();
+      await response;
+      await pane.getByRole('button',{name:'Connect'}).waitFor();
+      assert.equal(gametrack.status().configured,false);
+      assert.equal(await pane.getByLabel('GameTrack username').inputValue(),'private');
       await pane.getByRole('button', { name: 'Connect' }).click();
       await pane.getByText(/no public profile named private/).waitFor();
       assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(game.id).status, 'unset');
