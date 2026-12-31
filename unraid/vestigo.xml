@@ -32,6 +32,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - A game typed in by hand for another console, two consoles picked together, and an account you link later join the same page too.&#xD;
 - Different games that share a name, such as God of War (2005) and (2018), keep a page each. In Remember old games, tick It's a different game to keep one apart. On a game's page you can still make any copy its own game.&#xD;
 - A game's page no longer says not played for a console you played on without giving hours.&#xD;
+- Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
 ### 1.3.1 (2026-12-31)&#xD;
 - A small release of bug fixes and faster pages and syncs. Its main focus is Remember old games.&#xD;
 - Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
