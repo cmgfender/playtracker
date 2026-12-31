@@ -64,7 +64,22 @@ describe('Vestigo web UI: milestones', UI, () => {
   };
 
   for (const [name, viewport] of [['a 360px phone', PHONE_SMALL], ['a desktop', DESKTOP]]) {
-    test(`the badges with their day, and what is coming up, on ${name}`, async () => {
+    test('a life on many consoles reads in a line or two beside a narrow page, each by its name', async () => {
+    const C = await startApp();
+    const h = await openPage(browser, C.origin, { viewport: { width: 1000, height: 800 } });
+    try {
+      await C.ok('/playthroughs/bulk', { method: 'POST', body: { rows: ['Atari 2600', 'NES', 'Game Boy', 'SNES', 'PS1', 'PS3', 'PS4', 'PS5'].map((platform, i) => ({ title: `Game ${i}`, platform, year: 1985 + i * 5, minutes: 900 - i * 10 })) } });
+      await h.page.goto(`${C.origin}/milestones`);
+      await waitView(h.page);
+      const line = h.page.locator('.tc-case .tc-sub');
+      assert.match(await line.textContent(), /on Atari 2600, NES, Game Boy, SNES and 4 more, since/);
+      assert.ok((await line.boundingBox()).width >= 300, 'not squeezed beside the metals');
+      assert.equal((await overflow(h.page)).culprit, null);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); C.close(); }
+  });
+
+  test(`the badges with their day, and what is coming up, on ${name}`, async () => {
       const h = await page(S, viewport);
       try {
         const want = await S.ok('/stats/milestones?limit=20');

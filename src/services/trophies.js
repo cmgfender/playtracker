@@ -3,6 +3,7 @@
 // so they match the library, not the tracked-only charts. Achievements are every platform's unlocks:
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
+import { PLAYED_ON } from './playedon.js';
 import { dayKey, unnamedGames, namedKey, playedGameIds, keptLibraryMemo, unlockMemo } from './stats.js';
 import { achievementLists } from './ach-totals.js';
 
@@ -33,7 +34,7 @@ export function trophyCase(db, { now = Date.now(), named = false } = {}) {
       }
     }
     const games = playedGameIds(db).size; // the count every page uses
-    const platforms = [...byPlat].map(([platform, p]) => ({ platform, name: PLATFORM[platform] || platform.replace(/^\w/, (c) => c.toUpperCase()), minutes: p.minutes, games: p.games.size }))
+    const platforms = [...byPlat].map(([platform, p]) => ({ platform, name: PLATFORM[platform] || PLAYED_ON[platform] || platform.replace(/^\w/, (c) => c.toUpperCase()), minutes: p.minutes, games: p.games.size }))
       .sort((a, b) => b.minutes - a.minutes);
     const ach = { n: 0, gs: 0, plat: 0 };
     const lists = achievementLists(db).filter((a) => !a.excluded);

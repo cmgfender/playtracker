@@ -2746,6 +2746,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .tc-case .muted, .tc-case .tiny.muted { color: #a3aabb; }
 .tc-case .link { color: #c9c2ff; }
 .tc-case-h { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 28px; padding-bottom: 18px; }
+.tc-case-h > .grow { flex: 1 1 min(300px, 100%); } /* (narrower than that, the metals go below the words instead of beside them) */
 .tc-case .tc-eyebrow { color: #f3cf73; }
 .tc-case .tc-big b { background: linear-gradient(180deg, #fff6d8, #e9b949 70%, #b07d12); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .tc-case .tc-big span, .tc-case .tc-sub { color: #a3aabb; }

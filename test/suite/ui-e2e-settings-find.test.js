@@ -141,6 +141,25 @@ describe('Settings, found and understood', { skip: skipReason || false }, () => 
     }));
   }
 
+  test('Undo pressed on another page brings that page back as it was, and long decimal hours have their comma', () => at('', DESKTOP, async (page) => {
+    await S.ok('/settings', { method: 'PUT', body: { time_format: 'decimal', dashboard_layout: 'recent,kpis' } });
+    const undone = async (id, shows) => {
+      await page.goto(`${S.origin}/settings#${id}`);
+      await page.reload();
+      await waitView(page);
+      await page.locator(`[data-defaults=${id}]`).click();
+      await toast(page, 'Back to defaults');
+      await page.locator('.side a[href="/library"]').click();
+      await page.locator('#lib-items .t').first().waitFor();
+      if (id === 'home') { await page.locator('.side a[href="/"]').last().click(); await page.locator('#view').getByText('Top games', { exact: false }).first().waitFor(); }
+      await page.locator('#toasts .toast-act', { hasText: 'Undo' }).click();
+      await shows();
+    };
+    await undone('appearance', () => page.locator('.page-h').getByText(/\d,\d{3}\.\dh total/).waitFor());
+    await undone('home', () => page.waitForFunction(() => !/Top games/.test(document.querySelector('#view').innerText)));
+    await S.ok('/settings', { method: 'PUT', body: { time_format: 'hm', dashboard_layout: (await S.ok('/settings')).display_defaults.dashboard_layout } });
+  }));
+
   test('each download says what it is, and fits a phone', () => at('export', PHONE, async (page) => {
     assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/export/ryot', '/api/v1/backup']);
     const o = await overflow(page);
