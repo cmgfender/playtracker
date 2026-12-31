@@ -2362,6 +2362,10 @@ function render() {
       <button class="btn primary" style="width:100%">Sign in</button></form></main>`;
     linkLabels($('#app'));
     $('#login-password').focus(); // (autofocus works once per page load: not after a session that ended)
+    $('#login-password').addEventListener('input', (e) => {
+      e.currentTarget.removeAttribute('aria-invalid');
+      e.currentTarget.form.querySelector('#login-error').textContent = '';
+    });
     $('#login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.currentTarget;
@@ -2370,13 +2374,15 @@ function render() {
       const error = form.querySelector('#login-error');
       error.textContent = '';
       form.password.removeAttribute('aria-invalid');
+      const password = form.password.value;
       submit.disabled = true;
       try {
-        await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
+        await api('/auth/login', { method: 'POST', body: { password } });
       } catch (err) {
-        error.textContent = err.message || 'Couldn’t sign in. Try again.';
         submit.disabled = false;
-        form.password.setAttribute('aria-invalid', 'true');
+        if (err.status === 401 && form.password.value !== password) return;
+        error.textContent = err.message || 'Couldn’t sign in. Try again.';
+        if (err.status === 401) form.password.setAttribute('aria-invalid', 'true');
         form.password.focus();
         return;
       }
