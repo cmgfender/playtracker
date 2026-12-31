@@ -27,8 +27,10 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
   <Changes>### 1.3.1 (2026-12-31)&#xD;
+- A small release of bug fixes and faster pages and syncs. Its main focus is Remember old games.&#xD;
 - Remember old games: start from the consoles you had, or paste a list of them, and mark the games you beat. No dates or hours are needed. Set a game aside as a Maybe, stop when you like and continue later.&#xD;
 - Remember old games also finds a game by title, nickname or clue on every system at once, and takes a month, a season or "got it for Christmas" as an answer.&#xD;
+- In Remember old games, a game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
 - Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
 - Library: sort by when you started each game, with Recently started.&#xD;
 - A game's unlock timeline says how many hours in each achievement came.&#xD;
@@ -51,7 +53,6 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - A server password too long to sign in with is refused when you set it.&#xD;
 - GameTrack: a game with two sets of trophies no longer counts its hours twice, trophies stay with the right edition, and a late answer no longer brings back an old rating after you reconnect. Earlier imports stay as they are.&#xD;
 - Moving a library with a JSON export keeps achievement details, progress and the trophies you earned at a certain time. Make a new export to move those.&#xD;
-- An old game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
 - Add play no longer changes its question about hours already counted just as you answer it.&#xD;
 - The library file is the same as in 1.3.0, so you can go back. Only unfinished picks in Remember old games are left behind.&#xD;
 ### 1.3.0 (2026-12-29)&#xD;
