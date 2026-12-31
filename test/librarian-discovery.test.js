@@ -210,7 +210,7 @@ for (const runtime of ['server','ios']) {
     assert.equal(calls.filter(([endpoint])=>endpoint==='games').length,1);
     await s.ok(bulk,post(choice));
     assert.equal((await s.ok(get)).items.filter(g=>g.igdb_id===91).length,0);
-    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,2);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,1);
   });
   test(runtime+' • a reminder comes from a remembered year on that copy only',async t=>{
     const {s}=await fixture(t,runtime);

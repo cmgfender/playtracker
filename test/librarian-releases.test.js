@@ -38,14 +38,13 @@ test('Changing consoles when adding by hand never moves a session or overwrites 
   await call('/sessions',{game_id:x.id,minutes:66});
   const before=snapshot(db);
   const n=await add(bond,'N64',{status:'playing'});
-  assert.notEqual(n.id,x.id);
+  assert.equal(n.id,x.id);
   assert.equal((await call('/games/'+x.id)).minutes,66);
   assert.equal((await call('/games/'+x.id)).status,'beaten');
-  assert.equal(n.minutes,0);
   assert.equal((await add(bond,'Nintendo 64')).id,n.id);
   assert.equal((await add(bond,'Xbox')).id,x.id);
-  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n,2);
-  assert.equal(JSON.parse(db.prepare('SELECT meta FROM entries WHERE game_id=?').get(x.id).meta).played_on,'Xbox');
+  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n,1);
+  assert.equal(JSON.parse(db.prepare('SELECT meta FROM entries WHERE game_id=? ORDER BY id').get(x.id).meta).played_on,'Xbox');
   assert.deepEqual(snapshot(db).slice(2),before.slice(2));
 });
 
@@ -111,6 +110,9 @@ const source = openDb(':memory:');
 const shelf = missingClassics(source);
 source.close();
 const pairs = shelf.flatMap(a=>shelf.filter(b=>a.platform!==b.platform && a.title===b.title).map(b=>[a,b]));
+// One page holds a game on every console. These share a name and are different games: a page each.
+const apart = new Set(['Ninja Gaiden','God of War','Demon’s Souls','Aladdin','Haunted House']);
+const oneGame = a => !apart.has(a.title);
 const rowFor = (g,minutes) => ({title:g.title,platform:g.platform,year:g.year,minutes});
 
 for (const [a,b] of pairs) for (const route of ['add','list','remember']) {
@@ -122,7 +124,8 @@ for (const [a,b] of pairs) for (const route of ['add','list','remember']) {
     };
     const one=await save(a,31);
     const two=await save(b,71);
-    assert.notEqual(one,two);
+    const shared=oneGame(a);
+    assert.equal(one===two,shared);
     const after=await call('/librarian/classics');
     for (const [g,id] of [[a,one],[b,two]]) {
       assert.equal(after.owned.find(x=>x.title===g.title && x.platform===g.platform)?.id,id);
@@ -130,9 +133,10 @@ for (const [a,b] of pairs) for (const route of ['add','list','remember']) {
     }
     if (route!=='remember') assert.equal(await save(a,11),one);
     else await call(path,{remember:true,rows:[rowFor(a,11)]},409);
-    assert.equal((await call('/games/'+one)).minutes,route==='remember'?31:42);
-    assert.equal((await call('/games/'+two)).minutes,71);
-    assert.equal(db.prepare('SELECT count(*) n FROM games').get().n,2);
+    const first=route==='remember'?31:42;
+    assert.equal((await call('/games/'+one)).minutes,first+(shared?71:0));
+    assert.equal((await call('/games/'+two)).minutes,71+(shared?first:0));
+    assert.equal(db.prepare('SELECT count(*) n FROM games').get().n,shared?1:2);
   });
 }
 

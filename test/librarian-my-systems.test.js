@@ -16,11 +16,15 @@ for(const runtime of ['server','ios']) test('My systems • every release surviv
  const before=await s.ok('/playthroughs/bulk?dry_run=true',post(rows));
  assert.equal(before.effect.total.before,before.effect.total.after);assert.equal(s.db.prepare('select count(*) n from games').get().n,0);
  const saved=await s.ok('/playthroughs/bulk',post(rows));
- assert.equal(saved.game_ids.length,rows.length);
+ assert.equal(saved.items.length,rows.length);
+ // (a game picked on two consoles is one page)
+ const names=new Set(c.items.map(g=>g.title+(['Ninja Gaiden','God of War','Demon’s Souls','Aladdin','Haunted House'].includes(g.title) ? g.platform : '')));
+ assert.equal(saved.game_ids.length,names.size);
  const after=await s.ok('/librarian/classics');
  assert.equal(new Set(after.owned.map(memorySlot)).size,rows.length);
  assert.deepEqual(new Set(after.owned.map(memorySlot)),new Set(picks.keys()));
- assert.equal(s.db.prepare('select count(*) n from games where status=?').get('beaten').n,Math.floor(rows.length/2));
+ const won=new Set(saved.items.filter((x,i)=>rows[i].status==='beaten').map(x=>x.game_id));
+ assert.equal(s.db.prepare('select count(*) n from games where status=?').get('beaten').n,won.size);
  assert.equal(s.db.prepare('select sum(playtime_min) n from entries').get().n,0);
  assert.equal(s.db.prepare('select count(*) n from play_days').get().n,0);
  assert.equal(s.db.prepare('select count(*) n from games where beaten_on is not null').get().n,0);

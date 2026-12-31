@@ -107,8 +107,21 @@ export function releaseOf(title, year, hardware) {
   const hit = entryOf({title,release_year:year})?.e;
   return hit && Math.abs(hit.year - year) <= 1 ? hit.year : null;
 }
+/** The release years of the several games of one name, or null when the series list knows one or none. */
+export function versionYears(title) {
+  const v = catalog().byKey.get(normalizeTitle(yearless(title || '')));
+  return v?.length > 1 && !v[0].f.plain_titles ? v.map(x => x.e.year) : null;
+}
+/** Of the games of that name, the one a console's release can be: the only one out by then. Donkey Kong
+ * on the NES in 1986 is the one of 1981, not of 1994. Null when it could be several. */
+export function portOf(title, year) {
+  const out = year == null ? [] : (versionYears(title) || []).filter(y => y <= year + 1);
+  return out.length === 1 ? out[0] : null;
+}
 /** The release year an entry can be: the game's, kept within what the entry's own evidence allows. */
 export function entryYear(en, gameYear) {
+  // (a remembered play knows which console's release it is)
+  if (Number.isInteger(en.released)) return portOf(en.title,en.released) ?? en.released;
   const hw = hardwareYears(en.hardware);
   const played = [en.first_played_at, en.manual_start, en.first_tracked_at].filter((t) => Number.isFinite(t) && t > 0);
   const playedYear = played.length ? new Date(Math.min(...played)).getFullYear() : null;

@@ -75,7 +75,8 @@ for (const runtime of ['server','ios']) {
     assert.equal(n(),1);
     await page.locator('[data-go]').click();
     await page.locator('#lr-remember').waitFor();
-    assert.equal(n(),3);
+    // (GoldenEye joined the Xbox page: one page for a game on every console)
+    assert.equal(n(),2);
     assert.deepEqual(s.db.prepare('SELECT rating FROM games WHERE rating IS NOT NULL').all().map(g=>g.rating),[8]);
     assert.equal(s.db.prepare("SELECT rating FROM games WHERE title LIKE 'Super Smash%'").get().rating,8);
     assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);

@@ -53,7 +53,10 @@ function timing(g,year,minutes,until,part,finishBy,playYear) {
   const span = memorySpan(w,year);
   return time+(span.startsWith('in ') ? ', all ' : ', spread ')+esc(span)+'.';
 }
-const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
+// A game you already have on another system: the play joins its page.
+const otherCopy = (g,labels,apart=false) => g.same && apart ? `<p class="mem-copy">This gets a page of its own, apart from the ${esc(g.same.title)} you have.</p>` :
+  g.same ? `<p class="mem-copy">You have ${esc(g.same.title)}${g.same.systems.length ? ' on '+esc(g.same.systems.join(' and ')) : ' already'}. This adds your ${esc(labels[g.platform])} play to the same page.</p>` :
+  g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
 // the built-in selection still has a distinct cartridge or disc sleeve.
 const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600',
@@ -782,7 +785,8 @@ export async function rememberGames(view, stale) {
           ${clue ? `<strong>${esc(clue)}</strong>` : ''}
         </div>
       </div>
-      ${otherCopy(g,labels)}
+      ${otherCopy(g,labels,!!pick?.separate)}
+      ${g.same && pick ? `<label class="mem-finish"><input type="checkbox" data-separate ${pick.separate?'checked':''}> It’s a different game</label>` : ''}
       ${g.unavailable ? '<p class="mem-copy">This copy is already in your library. Your answers are still here. Remove it from the draft to continue.</p>' : ''}
       ${g.possible?.length ? `<div class="mem-copy"><b>Is this the copy you already have?</b>
         <p>We don’t know its exact system. Check your saved game before adding another.</p>
@@ -1157,7 +1161,11 @@ export async function rememberGames(view, stale) {
     e.target.removeAttribute('aria-invalid');
     e.target.removeAttribute('aria-describedby');
     if (e.target.matches('[data-separate]')) {
-      if (pick) pick.separate=e.target.checked;
+      if (pick) {
+        pick.separate=e.target.checked;
+        const note=row.querySelector('p.mem-copy');
+        if (note && pick.game.same) note.outerHTML=otherCopy(pick.game,labels,pick.separate);
+      }
       error.textContent='';
       actions();
       return;
@@ -1401,7 +1409,7 @@ export async function rememberGames(view, stale) {
     }
     if (b.dataset.pick) {
       const check=row.querySelector('[data-separate]');
-      if (check && !check.checked) {
+      if (check && !check.checked && game.possible?.length) {
         error.textContent='Check your saved game or confirm this is a different copy first.';
         actions();
         check.focus();
@@ -1570,7 +1578,7 @@ export async function rememberGames(view, stale) {
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · Released ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(repeated.has(r.title) ? edition(r,i) : r.title)}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}${r.rating ? `<span>You rated it ${r.rating/2} of 5.</span>` : ''}</div>
-            ${otherCopy(chosen[i],labels)}${r.minutes && r.year && r.part!=='gift' ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part,r.kept_playing ? null : r.status_year)+'</p>':''}</div>`
+            ${otherCopy(chosen[i],labels,r.same_game===false)}${r.minutes && r.year && r.part!=='gift' ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part,r.kept_playing ? null : r.status_year)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>
           <p>You can undo this in Recent fixes.</p>
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;

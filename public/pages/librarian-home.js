@@ -168,7 +168,7 @@ function finder(view, stale) {
         return row('/librarian/review?game='+g.id, g.title, meta, 'Edit game');
       });
       const add = picks.slice(0,6).map(g => row('/librarian/remember?'+new URLSearchParams({system:g.platform,title:g.title}),
-        g.title,labels[g.platform]+' · '+g.year,g.also_on?.length ? 'Add separate copy' : 'Remember'));
+        g.title,labels[g.platform]+' · '+g.year,g.same ? 'Add your play' : g.also_on?.length ? 'Add separate copy' : 'Remember'));
       const more = Math.max(games?.total || 0,owned.size)>own.length || picks.length>add.length;
       const count = own.length + add.length;
       status.textContent = [count ? plural(count,'result')+(more ? ' shown · Type more to narrow the list.' : '') :

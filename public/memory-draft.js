@@ -1,7 +1,7 @@
 // A library owns one draft. The browser holds no copy of the player's
 // answers after it closes. Catalog records are resolved by the engine.
 export const draftRef=g=>g.igdb_id ? '@'+g.platform+':'+g.igdb_id : g.platform+':'+g.title;
-export const copyEvidence=g=>JSON.stringify([g.year,g.release_on || '',g.also_on || [],(g.possible || []).map(x=>x.id)]);
+export const copyEvidence=g=>JSON.stringify([g.year,g.release_on || '',g.also_on || [],(g.possible || []).map(x=>x.id),...(g.same ? [g.same.id] : [])]);
 export const draftPath='/librarian/remember-draft';
 
 export function draftPick(p) {

@@ -1,12 +1,12 @@
-import { consumeDraft } from '../../services/remember-draft.js';
+import { consumeDraft, draftReleases } from '../../services/remember-draft.js';
 import { fixedPart, knownPart } from '../../../public/memory-periods.js';
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
-import { samePlayReview } from '../../services/platforms.js';
+import { samePlayReview, familyOf } from '../../services/platforms.js';
 import { prepareSession, loggedAlready } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
-import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
+import { manualDestination, manualGame, openPage, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
@@ -15,6 +15,7 @@ import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
 import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
+import { assumedSql } from '../../services/assumed.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../../services/status.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../../services/gaps.js';
 import { playedOn, readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, playedOnList, playthroughQuestions, answerPlaythrough } from '../../services/playthroughs.js';
@@ -340,19 +341,28 @@ export function register(r, app, ctx) {
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
     const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
       : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
-    const touched=remember ? [] : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
+    // (the pages remembered plays join are part of the fix, so that Undo puts them back. A row that
+    // does not hold is answered inside the fix.)
+    const joined=()=>{
+      try { return checkMemories(db,rows,app.igdb,c.body.draft_revision!==undefined ? draftReleases(db) : {}).map(x=>x.join).filter(Boolean); }
+      catch { return []; }
+    };
+    const touched=remember ? joined() : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
     return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const retained=remember && c.body.draft_revision!==undefined ? consumeDraft(db,app.igdb,c.body.draft_revision,rows) : {};
       const matches = remember ? checkMemories(db, rows, app.igdb, retained) : null;
       const out = [];
       for (const [i, { title, p, rating }] of read.entries()) {
-        const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
-          : manualGame(db,manualDestination(db,title,p.label),null,now);
+        const joins = matches && (matches[i].join ?? (matches[i].with != null ? out[matches[i].with].game_id : null));
+        const gid = joins || (matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
+          : manualGame(db,manualDestination(db,title,p.label),null,now));
         if (matches) {
           // (a finish dated in a year holds the play there, unless it was played on after the ending)
           try { dateMemory(p, matches[i].game, {...rows[i],finish_by:Number.isInteger(p.status_year) && !p.kept_playing ? p.status_year : null}, now); }
           catch (err) { if (err instanceof HttpError) err.details = issue(i,err.details?.field || 'hours'); throw err; }
-          if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+          // (a different game of that name, you said: kept apart for good)
+          if (rows[i].same_game === false) p.memory.apart = true;
+          if (!joins && matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
         }
         // (a finish is dated inside the play: from the year it began to the year its hours end.
         // 'end': in the year the play ends, for a page that cannot know that year itself)
@@ -360,8 +370,16 @@ export function register(r, app, ctx) {
         if (p.status_year && p.end && p.status_year > new Date(p.end).getFullYear()) {
           throw Object.assign(new HttpError(400,`Row ${i + 1} (${title}): Confirm the result for the selected year, or leave its date unknown.`),{details:issue(i,'finish')});
         }
-        if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
-        try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+        if (matches?.[i].record && !(joins && db.prepare('SELECT 1 FROM game_meta WHERE game_id=? AND igdb_id IS NOT NULL').get(gid))) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
+        try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true || !!joins }); }
+        catch (e) { throw Object.assign(new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`),remember ? {details:issue(i,'year')} : {}); }
+        if (joins) {
+          openPage(db,gid);
+          // hours on another make of console are other play than the hours assumed from achievements
+          if (db.prepare(`SELECT platform FROM entries WHERE game_id = ? AND ${assumedSql('entries')}`).all(gid).some((e) => familyOf(e.platform) !== familyOf(p.platform))) p.keep_assumed = true;
+          // a game waiting in the backlog that you say you played is not waiting any more
+          if (p.status && p.status !== 'wishlist') db.prepare("UPDATE games SET status = 'unset' WHERE id = ? AND status = 'backlog'").run(gid);
+        }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
         if (rating !== null) {
           db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ?').run(rating, now, gid);
@@ -371,7 +389,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: calendar period, month, season, launch interval or gift, gift_year?: Christmas before a later play year) | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember?, draft_revision? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: calendar period, month, season, launch interval or gift, gift_year?: Christmas before a later play year) | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate?, same_game? (with remember: the id of the page the play joins, or false: a different game of that name) }], separate?, remember?, draft_revision? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

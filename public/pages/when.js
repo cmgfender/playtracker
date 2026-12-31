@@ -685,7 +685,8 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           saving = false; fail(err); return;
         }
         // the IGDB game you picked is its match (kept: never matched again on its own)
-        if (selectedId) await api(`/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`, { method: 'PUT', body: { igdb_id: selectedId } })
+        // (unless it joined a page that has a match of its own)
+        if (selectedId && !g.meta?.igdb_id) await api(`/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`, { method: 'PUT', body: { igdb_id: selectedId } })
           .catch(() => toast('Game saved. Couldn’t link this edition to IGDB. Check its game details.',{bad:true}));
         close();
         navigate(`/game/${g.id}`);

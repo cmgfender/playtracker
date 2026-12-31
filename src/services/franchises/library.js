@@ -91,14 +91,14 @@ function readCopies(db) {
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
-  const editions = db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
+  const editions = db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on, json_extract(meta, '$.memory.release_year') released,
       json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all();
   const entryDays = editionDays(db, editions);
   for (const e of editions) {
     const d = entryDays.get(e.id);
     if (!entriesOf.has(e.game_id)) entriesOf.set(e.game_id, []);
     entriesOf.get(e.game_id).push({
-      id: e.id, platform: e.platform, ext_id: e.ext_id, title: e.title, minutes: e.playtime_min, seen: e.playtime_min > 0 || e.lp > 0 || unlockedIn.get(e.id) > 0, hardware: e.device || e.played_on || null,
+      id: e.id, platform: e.platform, ext_id: e.ext_id, title: e.title, minutes: e.playtime_min, seen: e.playtime_min > 0 || e.lp > 0 || unlockedIn.get(e.id) > 0 || String(e.ext_id).startsWith('playthrough:'), hardware: e.device || e.played_on || null, released: e.released ?? null,
       first_played_at: e.fp, manual_start: e.ms, first_tracked_at: d?.tf ? new Date(`${d.tf}T12:00:00`).getTime() : null, first_day: d?.f || null, last_day: d?.l || null,
     });
   }

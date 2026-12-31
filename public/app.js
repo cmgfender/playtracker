@@ -198,7 +198,9 @@ export function releaseHint(g) {
 }
 export function gameIdentity(g) {
   const system=platformNames(g);
-  const accounts=(g.edition?.accounts || []).filter(a=>a.toLowerCase()!==system.toLowerCase());
+  // (an account named after its platform says nothing the platform doesn't)
+  const named=system.toLowerCase().split(' · ');
+  const accounts=(g.edition?.accounts || []).filter(a=>!named.includes(a.toLowerCase()));
   const time=g.minutes ? fmtMin(g.minutes,{precise:true}) : g.excluded_minutes ? 'Excluded from totals'
     : hasPlayed(g) ? 'Played · Hours unknown' : '0m recorded';
   return [system,releaseHint(g),accounts.join(', '),time,g.hidden && 'Hidden',

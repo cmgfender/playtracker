@@ -91,6 +91,8 @@ export function readDraft(db) {
   const catalog=ids.map(id=>builtIn.get(id)).filter(Boolean);
   return {revision,data,games,catalog};
 }
+/** The IGDB records an unfinished visit kept, without using it up. */
+export const draftReleases=db=>read(db).releases;
 function put(db,{data,releases}) {
   db.prepare(`UPDATE remember_draft SET previous=revision,revision=lower(hex(randomblob(16))),
     saved_at=?,picks=?,maybes=?,data=?,releases=? WHERE id=1`).run(data?Date.now():null,
