@@ -26,7 +26,9 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.3.1 (2026-12-30)&#xD;
+  <Changes>### 1.3.1 (2026-12-31)&#xD;
+- Remember old games: start from the consoles you had, or paste a list of them, and mark the games you beat. No dates or hours are needed. Set a game aside as a Maybe, stop when you like and continue later.&#xD;
+- Remember old games also finds a game by title, nickname or clue on every system at once, and takes a month, a season or "got it for Christmas" as an answer.&#xD;
 - Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
 - Library: sort by when you started each game, with Recently started.&#xD;
 - A game's unlock timeline says how many hours in each achievement came.&#xD;
@@ -47,6 +49,11 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Notion, Airtable, Obsidian and similar lists name the platform of games from Epic, GOG and other stores, and of games logged by hand. A game known only by its year no longer gets December 31 as its last day. These games are sent once more.&#xD;
 - Households: signing in works again behind a proxy that asks for its own password, a member whose data folder is missing can be paused or archived, and a title shared twice is listed once.&#xD;
 - A server password too long to sign in with is refused when you set it.&#xD;
+- GameTrack: a game with two sets of trophies no longer counts its hours twice, trophies stay with the right edition, and a late answer no longer brings back an old rating after you reconnect. Earlier imports stay as they are.&#xD;
+- Moving a library with a JSON export keeps achievement details, progress and the trophies you earned at a certain time. Make a new export to move those.&#xD;
+- An old game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
+- Add play no longer changes its question about hours already counted just as you answer it.&#xD;
+- The library file is the same as in 1.3.0, so you can go back. Only unfinished picks in Remember old games are left behind.&#xD;
 ### 1.3.0 (2026-12-29)&#xD;
 - Our biggest release yet.&#xD;
 - Paywalls removed: the 1.3.0 iPhone, iPad and Apple TV apps have every feature open.&#xD;
