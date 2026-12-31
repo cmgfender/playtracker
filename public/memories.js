@@ -336,7 +336,7 @@ export function memoryRows(picks) {
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
       throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
-    return { title: game.title, ...(gift ? {gift_year:gift} : {}), ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(Number(pick.rating) > 0 ? {rating:Number(pick.rating)} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(knownPart(part) ? {part} : {}), minutes };
+    return { title: game.title, ...(gift ? {gift_year:gift} : {}), ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...(game.same ? {same_game:separate ? false : game.same.id} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(Number(pick.rating) > 0 ? {rating:Number(pick.rating)} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(knownPart(part) ? {part} : {}), minutes };
   });
 }
 

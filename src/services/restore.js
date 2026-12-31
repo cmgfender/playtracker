@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tx, migrate, titleRules, impossibleValues, libraryReplaced } from '../db.js';
 import { fixRestoredTimes, needsTimeRepair } from './old-times.js';
 import { spreadOldMemories } from './memory-spread.js';
+import { joinSplitPages } from './join-pages.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
@@ -311,6 +312,8 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       libraryReplaced(db);
       // (a backup from before 1.3.0 brings its remembered plays as the old rules dated them)
       try { db.prepare("DELETE FROM settings WHERE key = 'memories_spread'").run(); spreadOldMemories(db, app.settings?.all?.() ?? null); } catch { /* the dates it has stay */ }
+      // (and the pages it split, one for each console: joined, unless that library had done it)
+      try { joinSplitPages(db); } catch { /* they stay apart, until the next start */ }
       app.sync?.libraryRestored?.();
       app.reporting?.libraryRestored?.();
       try { tidyTimes(db); } catch { /* the lengths it has stay, until the next start */ }

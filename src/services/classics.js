@@ -1,6 +1,6 @@
 import { fixedPart, knownPart, launchPart, periodBounds, validPart } from '../../public/memory-periods.js';
 import { catalog, yearless } from './franchises/catalog.js';
-import { releaseOf, splitSystem } from './franchises/parts.js';
+import { releaseOf, splitSystem, onlyGame, versionYears, portOf } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
 import { LAUNCH, END } from './playoptions.js';
@@ -88,6 +88,10 @@ export function manualDestination(db,title,system,igdbId,{review=false}={}) {
   if (matches.length>1 || (!scoped && games.length>1))
     throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Library › Tidy up or enter a more specific title and system.');
   const target=matches[0];
+  // the game is here on another system: one page holds its play on every system
+  const other=!target && scoped && games.length ? samePage(db,{title:local?.title || hardware.name,platform,
+    year:local?.year ?? null,release:(local && (releaseOf(hardware.name,local.year) || portOf(hardware.name,local.year))) || releaseOf(hardware.name,null,label),igdb_id:igdbId || undefined},games.map(g=>g.id)) : null;
+  if (other) return {target:db.prepare('SELECT id,title,merge_locked FROM games WHERE id=?').get(other),joins:true,separate:false,title};
   const separate=!target && games.length>0 && scoped;
   const name=local?.library_title || title;
   return {target,separate,title:separate && !hardware.system ? name+' ('+label+')' : title};
@@ -95,6 +99,7 @@ export function manualDestination(db,title,system,igdbId,{review=false}={}) {
 
 export function manualGame(db,dest,coverUrl,now) {
   if (dest.target) {
+    if (dest.joins) openPage(db,dest.target.id);
     if (coverUrl) db.prepare("UPDATE games SET cover_url=? WHERE id=? AND COALESCE(cover_url,'')=''").run(coverUrl,dest.target.id);
     return dest.target.id;
   }
@@ -118,23 +123,52 @@ export function dateTypedPlay(p,title,b,now) {
   return p;
 }
 
+// Two releases of one name are the same game on another system unless something says otherwise: the
+// series list knows several games of that name, IGDB holds them apart, or one of them first came out
+// after the other was out already (first_year: anywhere; year, seen_year: on that console). A port is
+// often years later, so a late console says nothing.
+// (two makers' games under one licence, or years apart, that no list tells apart by name)
+const TWINS = new Set(['Aladdin','Haunted House'].map(normalizeTitle));
+export const oneName = title => !versionYears(title) && !TWINS.has(normalizeTitle(yearless(title)));
+function sameGame(g, prev, title) {
+  const a = g.release || portOf(title,g.year), b = prev.release || portOf(title,prev.seen_year ?? prev.first_year);
+  if (a && b) return a === b;
+  if (g.igdb_id && prev.igdb_id) return g.igdb_id === prev.igdb_id;
+  const later = (first, year) => first != null && year != null && first - year > 1;
+  return oneName(title) && !later(prev.first_year,g.year) && !later(g.first_year,prev.seen_year ?? prev.first_year);
+}
+
+/** A page named after one console, "Doom (Jaguar)", that takes play on another: the console leaves its name. */
+export function openPage(db, id) {
+  const g = db.prepare('SELECT title,merge_locked FROM games WHERE id=?').get(id);
+  const {name,system} = splitSystem(g.title);
+  if (!g.merge_locked || !system) return;
+  const plain = yearless(name), base = normalizeTitle(plain);
+  // The year and the lock stay while another game of that name is here.
+  const alone = !db.prepare('SELECT title FROM games WHERE id<>?').all(id).some(x=>normalizeTitle(yearless(splitSystem(x.title).name))===base);
+  const title = alone ? plain : name;
+  db.prepare('UPDATE entries SET title=? WHERE game_id=? AND account_id IS NULL AND title=?').run(title,id,g.title);
+  db.prepare('UPDATE games SET title=?,norm_title=?,merge_locked=? WHERE id=?').run(title,normalizeTitle(title),alone ? 0 : 1,id);
+}
+
 // Classify copies, not titles. Unknown hardware is deliberately conservative.
 // Running this again at save time protects against a sync while the shelf is open.
-function knownGames(db, owned) {
+function knownGames(db, owned, only) {
   const known = new Map();
   const add = (k, value) => {
     if (!known.has(k)) known.set(k,[]);
     known.get(k).push(value);
   };
-  for (const r of scanRows(db, `SELECT g.id,g.title,g.hidden,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
-    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`)) {
+  for (const r of scanRows(db, `SELECT g.id,g.title,g.hidden,g.merge_locked,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
+    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id${only ? ' WHERE g.id IN (SELECT value FROM json_each(?))' : ''}`,...(only ? [JSON.stringify(only)] : []))) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
-    const copy={id:r.id,hidden:r.hidden,platform,igdb_id:r.igdb_id,title:r.title};
-    if (owned && !r.hidden && r.meta && r.meta.includes('"memory"')) {
+    const copy={id:r.id,hidden:r.hidden,platform,igdb_id:r.igdb_id,title:r.title,first_year:year,locked:!!r.merge_locked,apart:!!r.meta && r.meta.includes('"apart":true')};
+    if (r.meta && r.meta.includes('"memory"')) {
       try {
         const memory=JSON.parse(r.meta)?.memory;
         if (memory?.platform===platform && Number.isInteger(memory.year) && memory.year>=1950 && memory.year<=new Date().getFullYear()) copy.played_year=memory.year;
+        if (Number.isInteger(memory?.release_year)) copy.seen_year=memory.release_year;
       } catch { /* A missing or unreadable memory is not a date. */ }
     }
     if (r.igdb_id) add('#'+r.igdb_id,copy);
@@ -142,18 +176,21 @@ function knownGames(db, owned) {
       if (!title) continue;
       const { name, system } = splitSystem(title);
       const hardware = system || PLAYED_ON[platform] || platform;
-      const release = releaseOf(name, null, hardware) || releaseOf(name,year,hardware);
-      add(key(yearless(name)),{...copy,release});
+      // (what the shelf knows of this console's release comes before a guess from the console's years)
+      const out = shelfGame(platform,name)?.year;
+      const release = (out && (releaseOf(name,out,hardware) || portOf(name,out))) || releaseOf(name, null, hardware) || releaseOf(name,year,hardware);
+      add(key(yearless(name)),{...copy,release,seen_year:copy.seen_year ?? out});
     }
   }
   return g => {
-    const related = new Set(), possible = new Map();
-    const names = [g.title,...g.aliases].map(t=>key(yearless(t))).filter(Boolean);
+    const related = new Set(), possible = new Map(), joins = new Map(), apart = new Set();
+    const names = [g.title,...(g.aliases || [])].map(t=>key(yearless(t))).filter(Boolean);
     if (g.igdb_id) names.push('#'+g.igdb_id);
     for (const name of names) for (const prev of known.get(name) || []) {
       const p = prev.platform;
       if ((g.release && prev.release && prev.release !== g.release) ||
-          (g.igdb_id && prev.igdb_id && g.igdb_id !== prev.igdb_id)) {
+          (g.igdb_id && prev.igdb_id && g.igdb_id !== prev.igdb_id && !(g.release && prev.release))) {
+        apart.add(prev.id);
         if (copyLabel(p) && p!=='other') related.add(copyLabel(p));
         continue;
       }
@@ -161,13 +198,29 @@ function knownGames(db, owned) {
         if (owned && !prev.hidden) owned.push({id:prev.id,...(prev.played_year>=g.year ? {played_year:prev.played_year} : {}),title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
         return null;
       }
+      // One page holds a game's play on every system. Games you keep apart or hid stay as they are.
+      // (a page Vestigo named after its console is locked against other releases, not against this one)
+      if (!prev.hidden && !prev.apart && (!prev.locked || splitSystem(prev.title).system) && sameGame(g,prev,g.title)) {
+        if (!joins.has(prev.id)) joins.set(prev.id,{id:prev.id,title:prev.title,igdb_id:prev.igdb_id,locked:prev.locked,sure:true,systems:new Set()});
+        if (!(prev.release && prev.release===g.release) && !(g.igdb_id && prev.igdb_id===g.igdb_id) && !onlyGame(g.title)) joins.get(prev.id).sure=false;
+        if (copyLabel(p) && p!=='other') joins.get(prev.id).systems.add(copyLabel(p));
+      }
       if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
           (p==='xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform))) {
         if (prev.hidden) return null;
         possible.set(prev.id,{id:prev.id,title:prev.title,system:p!=='other' ? copyLabel(p) : null});
       } else related.add(copyLabel(p));
     }
-    return {...g,...(related.size ? {also_on:[...related].sort()} : {}),
+    let same = [...joins.values()].filter(x=>!apart.has(x.id));
+    if (same.some(x=>!x.locked)) same = same.filter(x=>!x.locked);
+    if (same.length>1 && g.igdb_id && same.some(x=>x.igdb_id===g.igdb_id)) same = same.filter(x=>x.igdb_id===g.igdb_id);
+    // Two pages of this very game (one split off by hand, or a double): the play goes on the first of
+    // them, not on a third. Two that only share its name stay a question.
+    const twins = same.length>1 && same.every(x=>x.sure) ? same : same.length===1 ? same : [];
+    same = twins.length ? twins.reduce((a,b)=>a.id<b.id ? a : b) : null;
+    for (const x of twins) possible.delete(x.id);
+    if (possible.size) same = null;
+    return {...g,...(same ? {same:{id:same.id,title:same.title,systems:[...same.systems].sort()}} : {}),...(related.size ? {also_on:[...related].sort()} : {}),
       ...(possible.size ? {possible:[...possible.values()].sort((a,b)=>a.id-b.id)} : {})};
   };
 }
@@ -177,6 +230,11 @@ export function memorySeries(game) {
   const hits = catalog().byKey.get(normalizeTitle(game.title));
   if (!hits?.length || hits.some(h=>h.f.id!==hits[0].f.id)) return game;
   return {...game,series:hits[0].f.id};
+}
+
+/** The page a play of `g` ({ title, platform, year?, release?, igdb_id? }) on another system belongs on, or null. `only`: ids to look among. */
+export function samePage(db, g, only) {
+  return knownGames(db,null,only)(g)?.same?.id ?? null;
 }
 
 export function missingClassics(db, owned) {
@@ -223,7 +281,7 @@ function edition(g, platform) {
   return distinguish({ platform, title, release_on, year: release.y, region: release.release_region?.region || 'First known release',
     cue: same?.cue || (Array.isArray(g.genres) ? g.genres : []).map(x => x?.name).filter(Boolean).slice(0,2).join(' · '),
     cover_url: typeof image === 'string' && /^[a-zA-Z0-9_-]+$/.test(image) ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${image}.jpg` : null,
-    igdb_id: g.id, hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : same?.hours || null,
+    igdb_id: g.id, ...(g.first_release_date ? {first_year:new Date(g.first_release_date * 1000).getUTCFullYear()} : {}), hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : same?.hours || null,
     ...(times.extra && times.extra>time ? {extra_minutes:times.extra} : {}),
     ...(times.complete && times.complete>=Math.max(time||0,times.extra||0) ? {complete_minutes:times.complete} : {}),
     ...(time ? {story_minutes:time} : {}),
@@ -300,6 +358,9 @@ export function checkMemories(db, rows, igdb, retained={}) {
     const possible=(game.possible || []).map(x=>x.id);
     if (JSON.stringify(row.confirm_separate ?? [])!==JSON.stringify(possible))
       throw new HttpError(409,'Check the existing copy of '+game.title+' before adding another. Remove this pick and look it up again if your library changed.',{pickIndex});
+    // same_game: the page this play joins, or false: a different game that happens to share the name
+    if (row.same_game !== undefined && row.same_game !== false && row.same_game !== (game.same?.id ?? null))
+      throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Remove this pick and find it again to check the other copy.',{pickIndex});
     const expected = game.also_on || [];
     if (row.also_on != null && JSON.stringify(expected) !== JSON.stringify(row.also_on))
       throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Remove this pick and find it again to check the other copy.',{pickIndex});
@@ -317,19 +378,27 @@ export function checkMemories(db, rows, igdb, retained={}) {
         (row.year != null && (!Number.isInteger(row.year) || row.year < game.year))) {
       throw new HttpError(400, game.title + ' on ' + PLAYED_ON[game.platform] + ' was released ' + (game.release_on || game.year) + '. Choose that date or later.', {pickIndex, field:'year'});
     }
-    return {game,record:choice?.record};
+    return {game,record:choice?.record,join:row.same_game === false ? null : game.same?.id ?? null,apart:row.same_game === false};
+  });
+  // Two systems of one game picked together share a page as well: the later pick joins the first.
+  verified.forEach((x,i)=>{
+    if (x.join || x.apart || x.game.possible) return;
+    const first = verified.findIndex((y,j)=>j<i && !y.apart && !y.game.possible && !y.join && y.with==null && y.game.platform!==x.game.platform &&
+      key(y.game.title)===key(x.game.title) && sameGame(x.game,{release:y.game.release,igdb_id:y.game.igdb_id,first_year:y.game.first_year,seen_year:y.game.year},x.game.title));
+    if (first>=0) x.with=first;
   });
   const repeated = new Set(), seen = new Set();
-  for (const {game} of verified) {
+  for (const {game,join,with:first} of verified) {
+    if (join || first!=null) continue;
     const name = key(game.library_title || game.title);
     if (seen.has(name)) repeated.add(name);
     seen.add(name);
   }
-  return verified.map(({game,record})=>{
+  return verified.map(({game,record,join,with:first})=>{
     const base = game.library_title || game.title;
     const separate = !!game.possible || !!game.also_on || repeated.has(key(base));
     const title = !game.library_title && game.igdb_id && separate ? base+' ('+game.year+')' : base;
-    return {title:separate ? title + ' (' + PLAYED_ON[game.platform] + ')' : title,game,separate,record};
+    return {title:separate ? title + ' (' + PLAYED_ON[game.platform] + ')' : title,game,separate,record,join,with:first};
   });
 }
 

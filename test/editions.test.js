@@ -135,12 +135,12 @@ for(const runtime of ['server','ios']) {
     assert.equal(forecast.available,true);
     assert.equal(forecast.played_minutes,754);
   });
-  check('adding a different system keeps its own status, hours and undo',async(s,ids)=>{
+  check('adding a different system goes on the page of the game, with undo',async(s,ids)=>{
     const before=await s.ok('/games/'+ids.original);
     const body=review({title:'Echo Point',status:'playing',played_on:'Xbox',history:{minutes:62}});
     const result=await s.ok('/games',body);
-    assert.ok(result.id && result.id!==ids.original);
-    assert.equal(result.minutes,62);
+    assert.equal(result.id,ids.original);
+    assert.equal(result.minutes,before.minutes+62);
     const repeat=await s.ok('/games',body);
     assert.deepEqual(repeat.matches.map(x=>x.id),[result.id]);
     await s.ok('/changes/'+result.change.id+'/undo',post({}));

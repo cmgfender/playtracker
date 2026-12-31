@@ -16,7 +16,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 **New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
 
-**Updating?** See [what's new in 1.3.1](#whats-new-in-131). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
+**Updating?** See [what's new in 1.3.2](#whats-new-in-132). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Use it with your server, or with a library on your iPhone or iPad. The paywalls are removed: every feature is open, on Apple TV too. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
@@ -24,7 +24,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | | |
 |---|---|
-| **Start** | [What's new in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
+| **Start** | [What's new in 1.3.2](#whats-new-in-132) · [in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
 | **Learn** | [How it all works](#how-it-all-works) · [Tutorials](#tutorials) · [When something looks wrong](#when-something-looks-wrong) · [Every setting](#every-setting) · [FAQ](#faq) |
 | **Bring in your play** | [Connecting platforms](#connecting-platforms) · [Importing history](#importing-history) · [Screenshots and clips](#screenshots-and-clips) |
 | **How it decides** | [Your existing playtime](#smart-handling-of-your-existing-playtime) · [How sessions are computed](#how-sessions-are-computed) · [IGDB](#game-metadata-from-igdb-optional) · [Steam reviews](#steam-reviews) |
@@ -32,6 +32,12 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 | **Run it** | [Configuration](#configuration) · [Logs and diagnostics](#logging-errors--diagnostics) · [Big libraries](#big-libraries) · [Small machines](#small-machines) · [Development](#development) |
 | **The apps** | [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Help test them](#help-test-ios-and-apple-tv) |
 | **More guides** | [Households](docs/HOUSEHOLDS.md) · [Remember old games](docs/REMEMBER.md) · [What each platform reports](docs/PLATFORMS.md) · [Privacy](docs/PRIVACY.md) |
+
+## What's new in 1.3.2
+
+**One game, one page, on every console.** In 1.3.1, **Remember old games** could make a second page for a game you already had on another console, and its time could count twice. Your play now goes on the page you have, and hours you type replace the ones Vestigo guessed from Xbox achievements.
+
+Pages that were split this way are joined the first time 1.3.2 starts, after a copy of your library is made. Each one is listed in **Recent fixes** with **Undo**. Different games that share a name keep a page each.
 
 ## What's new in 1.3.1
 

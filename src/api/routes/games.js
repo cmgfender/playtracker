@@ -284,7 +284,7 @@ export function register(r, app, ctx) {
     const target = dest.target;
     if (target && !dry(c) && !past && !playedOn && !coverUrl && !c.body.igdb_id &&
         (!c.body.status || c.body.status==='unset')) return getGame(target.id);
-    if (target && c.body.separate_system===true) {
+    if (target && !dest.joins && c.body.separate_system===true) {
       // Older Add game forms submit status=unset even when nothing was edited.
       if (!past && !coverUrl && !c.body.igdb_id && (!c.body.status || c.body.status==='unset')) return getGame(target.id);
       throw new HttpError(409,'This game is already in your library. Open it to add play, or choose a different system.');
@@ -295,7 +295,7 @@ export function register(r, app, ctx) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, year:past.year, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
         dateTypedPlay(p,title,past,now);
-        if (c.body.separate_system===true) p.separate_system=true;
+        if (c.body.separate_system===true && !dest.joins) p.separate_system=true;
         checkPlaythrough(db, gid, p);
         // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
         // as a typed playthrough is ("beat it in 2004")
@@ -306,7 +306,9 @@ export function register(r, app, ctx) {
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
       // (hours played before are no wish: the wish list is for games you don't have)
-      if (c.body.status && !(target && c.body.status==='unset') && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
+      // (another console's play never takes back that you beat it)
+      const result = dest.joins && ['beaten','completed'].includes(db.prepare('SELECT status FROM games WHERE id = ?').get(gid).status);
+      if (c.body.status && !result && !(target && c.body.status==='unset') && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       if (c.body.status === 'playing') markPlayingNow(db, gid, now);
       return gid;
     }), (gid, change) => ({ ...getGame(gid), change }));

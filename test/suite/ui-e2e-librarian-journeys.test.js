@@ -68,16 +68,16 @@ journey('I only know part of the name, no year or hours',null,async({p,s,find,li
   assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
 });
 
-journey('I played on N64 too, leave my Xbox copy alone',xbox,async({p,find,link,button,card,fits,count})=>{
+journey('I played on N64 too, on the page I have for Xbox',xbox,async({p,find,link,button,card,fits,count})=>{
   await p.setViewportSize(small);
   await find.fill('Golden Eye');
   await link(/Xbox.*Edit game/).waitFor();
-  const add=link(/Nintendo 64.*Add separate copy/);
+  const add=link(/Nintendo 64.*Add your play/);
   await add.waitFor();
   await fits();
   await add.click();
   await card(bond).waitFor();
-  assert.match(await card(bond).innerText(),/Xbox hours stay the same/);
+  assert.match(await card(bond).innerText(),/You have GoldenEye 007 on Xbox\. This adds your Nintendo 64 play to the same page/);
   await button('Played').click();
   await card(bond).locator('.mem-details summary').click();
   await card(bond).locator('[data-when]').selectOption({label:'When it came out'});
@@ -87,8 +87,7 @@ journey('I played on N64 too, leave my Xbox copy alone',xbox,async({p,find,link,
   await button('Save 1 game').click();
   await find.fill('goldeneye');
   await link(/Nintendo 64.*1h 30m.*Edit game/).waitFor();
-  await link(/Xbox.*0m.*Edit game/).waitFor();
-  assert.equal(count(),2);
+  assert.equal(count(),1);
   assert.equal(await add.count(),0);
   await fits();
 });

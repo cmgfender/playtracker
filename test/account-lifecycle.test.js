@@ -88,8 +88,8 @@ for (const platform of Object.keys(creds)) {
     await report(a,40,title);
     assert.equal(total(db),107);
     if (platform!=='custom') {
-      assert.equal((await call('/games/'+gid)).minutes,67,'An imported copy took over the N64 game');
-      assert.equal((await call('/games')).total,2);
+      assert.equal((await call('/games/'+gid)).minutes,107,'one page holds the game on every console');
+      assert.equal((await call('/games')).total,1);
     }
     await remove(a);
     assert.equal(total(db),67);
@@ -99,7 +99,7 @@ for (const platform of Object.keys(creds)) {
     const b=await link(platform);
     await report(b,60,title);
     assert.equal(total(db),127);
-    if (platform!=='custom') assert.equal((await call('/games/'+gid)).minutes,67);
+    if (platform!=='custom') assert.equal((await call('/games/'+gid)).minutes,127);
     await remove(b);
     assert.equal(total(db),67);
     assert.equal(db.prepare('SELECT min(day) d FROM play_days').get().d>='1997-08-25',true);
@@ -305,8 +305,9 @@ test('Correcting a disconnected Xbox game to N64 wins over a stale catalog link'
   await call('/entries/'+entry.id,{played_on:'N64'},200,'PATCH');
   const next=await link('xbox');
   await report(next,90,'GoldenEye 007');
-  assert.equal((await call('/games')).total,2);
-  assert.equal((await call('/games/'+id)).minutes,0);
+  assert.equal((await call('/games')).total,1);
+  assert.equal((await call('/games/'+id)).minutes,90);
+  assert.equal(JSON.parse(db.prepare('SELECT meta FROM entries WHERE id=?').get(entry.id).meta).played_on,'Nintendo 64');
 });
 
 for (const platform of ['steam','xbox','psn','nintendo']) {

@@ -10,6 +10,7 @@ import { countedBy, connectedTwice } from './accountmerge.js';
 import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf, RETELLS } from './platforms.js';
+import { oneName } from './classics.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
@@ -220,7 +221,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       const m=safeJson(e.meta,null);
       return m?.memory || m?.separate_system || (e.platform==='manual' && m?.played_on);
     }).map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
-    return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
+    // (one page for a game on every system, unless the name belongs to several games)
+    return !known.length || oneName(game.title) || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
   const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;

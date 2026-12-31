@@ -62,7 +62,7 @@ for (const separate of [false,true]) test('undoing Add Game restores an existing
   start(t);
   const game = await call('POST','/games',{title:'Clock',status:'completed',played_on:'PC'});
   const add = await call('POST','/games',{
-    title:'Clock',status:'playing',played_on:'Xbox',...(separate?{separate_system:true}:{}),
+    title:'Clock',status:'playing',played_on:'Xbox',...(separate?{separate_system:true,merge:false}:{}),
     history:{minutes:180,first_played_at:'2023-07-01',last_played_at:'2023-07-08'}
   });
   assert.equal(add.id===game.id,!separate);

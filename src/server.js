@@ -43,6 +43,7 @@ import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
 import { fixOldTimes, OLD_TIMES } from './services/old-times.js';
 import { spreadOldMemories, MEMORIES_SPREAD } from './services/memory-spread.js';
+import { joinSplitPages, PAGES_JOINED } from './services/join-pages.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
@@ -365,7 +366,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     throw new Error('Original household library unavailable. Restore the data folder before starting.');
   }
   const privateBackups = memberLibrary ? memberBackupDir(dbFile) ?? undefined : undefined;
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server', once: runtime === 'server' ? [OLD_TIMES, MEMORIES_SPREAD] : [] });
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server', once: runtime === 'server' ? [OLD_TIMES, MEMORIES_SPREAD, PAGES_JOINED] : [] });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
@@ -392,6 +393,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   } catch (e) { log.warn?.(`Looking through older times failed: ${e.message}`); }
   // plays remembered under the rules before 1.3.0 take the dates the same answer gets now, once
   try { spreadOldMemories(db, settings.all()); } catch (e) { log.warn?.(`Spreading remembered plays again failed: ${e.message}`); }
+  // games saved twice, once for each console, before 1.3.2: on one page, once, each with its own Undo
+  try {
+    const joined = joinSplitPages(db, log);
+    if (joined) log.info?.(`Joined ${joined} ${joined === 1 ? 'page' : 'pages'} that held one game on another console`);
+  } catch (e) { log.warn?.(`Joining the pages of one game failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   if (privateBackups) backups.dir = privateBackups;
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });

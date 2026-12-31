@@ -242,20 +242,21 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual((await change(done.game_ids[0],2001)).slice(0,2),['2001-12-03','2002-05-11']);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
-  test(runtime+' • an Xbox import does not hide GoldenEye on N64, or inherit its history', async t => {
+  test(runtime+' • GoldenEye on N64 joins the page of an Xbox import', async t => {
     const s = await setup(t,runtime);
     const xbox = await s.ok('/games',post({title:bond.title,played_on:'Xbox',merge:false}));
     const shelf = async () => (await s.ok('/librarian/classics')).items.find(g=>g.title===bond.title && g.platform==='n64');
     assert.deepEqual((await shelf())?.also_on,['Xbox']);
     const res = await s.ok(bulk,save(bond));
-    assert.notEqual(res.game_ids[0],xbox.id);
+    assert.equal(res.game_ids[0],xbox.id);
     assert.equal(await shelf(),undefined);
     const existing=(await s.ok('/librarian/classics')).owned.find(x=>x.title===bond.title);
     assert.equal(existing.id,res.game_ids[0]);
     assert.equal((await s.api(bulk,save(bond))).status,409);
     assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
-    assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
+    assert.equal((await s.ok('/games/'+xbox.id)).minutes,120);
     await s.ok('/changes/'+res.change.id+'/undo',post({}));
+    assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
     assert.deepEqual((await shelf()).also_on,['Xbox']);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
@@ -403,14 +404,18 @@ for (const runtime of ['server','ios']) {
     await s.ok(bulk+'?dry_run=true',save(...rows));
     assert.equal((await catalog()).items.length,items.length);
     const saved=await s.ok(bulk,save(...rows));
-    assert.equal(new Set(saved.game_ids).size,items.length);
+    const pages=new Set(items.map(g=>g.title+(['Ninja Gaiden','God of War','Demon’s Souls','Aladdin','Haunted House'].includes(g.title) ? g.platform : ''))).size;
+    assert.equal(new Set(saved.game_ids).size,pages);
     assert.deepEqual((await catalog()).items.map(x=>[x.title,x.platform]),[]);
     assert.equal((await s.ok(checks)).total,0);
     assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
-    assert.equal((await s.ok('/librarian/checks/start-dates')).total,items.length);
+    assert.equal((await s.ok('/librarian/checks/start-dates')).total,pages);
     const days=s.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) minutes FROM play_days WHERE game_id=?');
     for (const [i,g] of rows.entries()) {
-      const d=days.get(saved.game_ids[i]);
+      // (the days of a page that holds this one console alone)
+      const page=saved.items[i].game_id;
+      if (saved.items.filter(x=>x.game_id===page).length>1) continue;
+      const d=days.get(page);
       if (!g.release_on) assert.ok(d.first>=g.year+'-01-01' && d.last<=g.year+'-12-31',g.title);
       else {
         assert.ok(d.first>=g.release_on && d.last<=g.year+'-12-31',g.title);
@@ -621,7 +626,7 @@ for (const runtime of ['server','ios']) {
   });
 }
 
-test('5,000 games • the last copy is found, stays separate and survives Undo', async t => {
+test('5,000 games • the last copy is found, takes the play and survives Undo', async t => {
   const s=await setup(t,'server');
   s.db.exec(`
     WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5000)
@@ -634,8 +639,8 @@ test('5,000 games • the last copy is found, stays separate and survives Undo',
   const shelf=await s.ok('/librarian/classics');
   assert.deepEqual(shelf.items.find(x=>x.title===bond.title && x.platform==='n64').also_on,['Xbox']);
   const result=await s.ok(bulk,save(bond));
-  assert.notEqual(result.game_ids[0],5000);
-  assert.equal((await s.ok('/games?q=GoldenEye')).total,2);
+  assert.equal(result.game_ids[0],5000);
+  assert.equal((await s.ok('/games?q=GoldenEye')).total,1);
   await s.ok('/changes/'+result.change.id+'/undo',post({}));
   assert.equal((await s.ok('/games?q=GoldenEye')).items[0].id,5000);
   assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,5000);
