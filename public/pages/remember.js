@@ -1684,8 +1684,12 @@ export async function rememberGames(view, stale) {
     panel.querySelector('small').textContent=issue ? (conflict ? 'Your edits here are still on this screen. Reload to use the newer draft.' :
       'Keep this page open. '+issue.message) : changed ? 'Your library changed. Please check your picks.' :
       total || (started ? 'Your place is saved. Games are added only after review.' : 'Come back anytime. Picks and Maybes stay in this library.');
-    q('[data-retry-draft]').hidden=!issue;
-    q('[data-retry-draft]').textContent=conflict ? 'Reload newer draft' : 'Retry';
+    const retryButton=q('[data-retry-draft]');
+    const retryLabel=conflict ? 'Reload newer draft' : 'Retry';
+    retryButton.hidden=!issue;
+    // Blurring an edited search fires change between pointerdown and
+    // pointerup. Replacing the text under the pointer loses the click.
+    if (retryButton.textContent!==retryLabel) retryButton.textContent=retryLabel;
     q('[data-pause]').hidden=!writer || !started;
     q('[data-pause]').disabled=!started || !!issue || busy;
     panel.querySelector('details').hidden=!writer || !started || !!issue || busy;

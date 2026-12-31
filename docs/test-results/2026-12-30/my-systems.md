@@ -131,3 +131,15 @@ The related local suites passed 1,923 checks with zero skips before the final br
 - Six additional navigation sequences compared visible state after 792 actions and 235 reopenings. All comparisons matched. Two sequences exceeded the local test process memory limit on the first attempt. Both completed when repeated with the same inputs and a higher limit.
 - A remaining device bookmark or an in-memory console list could offer **Continue with Nintendo 64** after another device cleared the draft. A library with draft support now takes precedence even when its draft is empty. Both engines passed conflict recovery, a fresh page and returning in the same tab with the old bookmark intact. Older servers still recovered a solo Game Boy Advance bookmark. Household mode ignored it.
 - The 1,923 related checks passed again with no skips during this pass. The 14 focused checks, lint and type checks passed after both two-tab corrections. The separate iPhone engine and connection checks passed 638 and 51 cases on the preceding revision.
+
+### Small phone and the Library tab
+
+- The 320-pixel SSX walkthrough saw the correct 13 hours 30 minutes in Tidy up but timed out looking for that total in Library. The Back transition can change the URL while the previous heading is still on screen. A generic readiness check could then scroll the outgoing page. When the saved position of Tidy up was restored, the first Library tap returned to the top of Tidy up as designed.
+- A controlled transition check ran the actual tab and scroll functions with 12 saved positions and two timings. The generic check stayed in Tidy up in nine of 24 combinations. Waiting for the Tidy up heading reached Library in all 24. The browser regression now also requires the top position and Library URL. Both totals, the PS2 hours, release year, tab restoration and backup navigation assertions remain. No app behavior changed for this finding.
+- The full local run on the two-tab correction passed 1,923 checks with no skips. The iPhone engine passed 638 checks and 51 connection checks. The Node 22 and 24 compatibility jobs passed. Browser coverage runs separately in the integrated job.
+
+### A first click following a search
+
+- In the two-tab case, real clicks could leave **Reload newer draft** in place on both engines. In desktop Safari, typing Mario Kart before clicking triggered pointer down, change, blur and pointer up. The button changed its text node even when its label stayed the same. There was no click until the second try.
+- Keep the button’s text node when its label is unchanged. The same sequence now ends in click and navigation on the first try. Mario Kart and SSX each opened the newer Golden Sun draft with 25 hours and a blank search. The integrated regression still requires a single click with the edited search focused.
+- The preceding integrated run passed 8,977 checks, failed both first-click cases and skipped the separate root-only case. The PS2 walkthrough passed on this run. A separate SSX check on both engines confirmed two games and 810 minutes after both saving and reopening. See the pull request for the final results.
