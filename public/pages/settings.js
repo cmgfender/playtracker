@@ -10,7 +10,7 @@ import { clockWords, saveSettings } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { FOR } from './accounts.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
-import { correction, fixSheet } from './fix.js';
+import { correction, fixSheet, todayKey } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
 import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
@@ -792,7 +792,7 @@ Celeste,PC,1:30</pre>
         <div class="card set-pane cells" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           ${[['Everything, to move or keep', 'Every game, session and achievement (JSON). Import it in another Vestigo', '/api/v1/export', 'Download everything as JSON'],
     ['For a spreadsheet', 'One row for each game (CSV), for Excel or Google Sheets', '/api/v1/export?format=csv', 'Download a CSV for a spreadsheet'],
-    ['For Ryot', 'Games matched to IGDB (JSON), for Ryot’s Media history import. Import it once: a second time adds everything again', '/api/v1/export/ryot', 'Download a file for Ryot'],
+    ['For Ryot', 'Games matched to IGDB (JSON), for Ryot’s Media history import. Ryot adds a file again each time you import it, so next time choose a day to get only what’s new since then.<label class="row wrap" style="gap:8px;margin-top:8px">New since <input class="input sm" type="date" id="ryot-since" aria-label="New since, for the Ryot file" style="width:auto"></label>', '/api/v1/export/ryot', 'Download a file for Ryot'],
     ...(bk?.can_download === false ? [] : [['A full backup', 'The library file itself (SQLite), with your settings and account sign-ins. Keep it private', '/api/v1/backup', 'Download a full SQLite backup']]),
   ].map(([title, desc, href, says]) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><a class="btn sm" href="${href}" download aria-label="${says}">${icon('download')}Download</a></div>`).join('')}
           <p class="small muted">The first three leave out hours estimated from achievements. After an import of everything they are worked out again, for most games once you sign in to the same accounts, so your playtime may look lower until then.${bk?.can_download === false ? ' Full backups download once <a class="link" href="#security">a password is set</a>: each holds your account keys.' : ''}</p>
@@ -1517,6 +1517,11 @@ Celeste,PC,1:30</pre>
     b.disabled = true;
     try { await api('/summary/week/send', { method: 'POST' }); toast('Weekly summary sent'); } catch (err) { fail(err); } finally { b.disabled = false; }
   });
+  // a half-typed or a future day must not quietly download everything again
+  const ryotSince = $('#ryot-since'); const ryotFile = $('#export a[href="/api/v1/export/ryot"]');
+  ryotSince.max = todayKey();
+  ryotSince.addEventListener('input', () => { ryotFile.href = '/api/v1/export/ryot' + (ryotSince.value ? '?since=' + ryotSince.value : ''); });
+  ryotFile.addEventListener('click', (e) => { if (!ryotSince.reportValidity()) e.preventDefault(); });
   const bkBox = $('#bk-box');
   // redraw the list keeping it open, and put focus back near where it was
   const bkRedraw = async (focus) => {

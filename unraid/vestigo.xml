@@ -36,7 +36,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 #### Export your games to Ryot&#xD;
 - Download the file for Ryot in Settings › Export &amp; backups, then import it in Ryot as Media history (JSON).&#xD;
 - It holds each game's status, hours, dates, console, rating and notes. Only games with an IGDB match can be sent, and hidden games stay out.&#xD;
-- Import it once. A second import makes Ryot add everything again.&#xD;
+- Next time, choose a day under New since to get only what's new. Ryot adds everything in a file again each time you import it.&#xD;
 #### Also new, and fixed&#xD;
 - Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
 - Library: sort by when you started each game, with Recently started.&#xD;
