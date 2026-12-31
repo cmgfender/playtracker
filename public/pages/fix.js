@@ -919,7 +919,8 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       ${why.length ? `<p class="tiny muted">${why.map(esc).join('. ')}.</p>` : ''}
       ${r.unused.length ? `<p class="tiny muted say-unused">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
       ${r.warn.map((x) => `<p class="fx-warn small">${icon('info', 'ic-inline')}${esc(x)}</p>`).join('')}${asks}${swap}`;
-    if (again) refresh?.();
+    // (asked now: the one waiting for a pause in the typing would ask the same again)
+    if (again) { clearTimeout(t); refresh?.(); }
   }
   let t;
   box.addEventListener('input', () => {

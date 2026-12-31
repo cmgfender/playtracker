@@ -339,6 +339,23 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 
+  test('a sentence typed before the list of consoles has arrived is previewed once', async () => {
+    const { page, close } = await inApp('/library');
+    let asked = 0;
+    page.on('request', (r) => { if (/\/playthroughs\?dry_run=true/.test(r.url())) asked++; });
+    try {
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      let arrive; const held = new Promise((ok) => { arrive = ok; });
+      await page.route(/\/api\/v1\/(playthroughs\/platforms|eras)/, async (r) => { await held; await r.continue(); });
+      await page.locator('#view').getByRole('button', { name: 'Add play', exact: true }).first().tap();
+      await page.locator('.overlay .modal textarea').fill('10 hours in 1999 on N64');
+      arrive();
+      await page.locator('#fx-go:enabled').waitFor();
+      await page.waitForTimeout(700);
+      assert.equal(asked, 1);
+    } finally { await close(); }
+  });
+
   test('typing in a step of a sheet: no Save in the header until the last step has one', async () => {
     const { page, close } = await inApp('/library');
     try {
