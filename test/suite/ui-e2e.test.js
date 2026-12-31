@@ -1230,7 +1230,7 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['era year label', '#ins-what .erastrip .axis text.yr', 4.5, false],
           ['era month label', '#ins-what .erastrip .axis text:not(.yr)', 4.5, false],
           ['eras legend', '#ins-what .era-legend span', 4.5, false],
-          ['era year head', '#ins-what .era-yh', 4.5, false],
+          ['era year head', '#ins-what .era-yh', 4.5, false, { years: true }],
           ['era title', '#ins-what .era-t a', 4.5, false],
           ['era span', '#ins-what .era-when', 4.5, false],
           ['era share', '#ins-what .era-meta > span:first-child', 4.5, false],
@@ -1290,9 +1290,12 @@ describe('Vestigo web UI (no password)', UI, () => {
               for (const [i, [accentName, accent]] of [...PRESETS, ODD_ACCENT].entries()) {
                 await paint(h.page, theme, accent);
                 const now = checks.filter((c) => c[3] || i === 0);
+                // on December 31 the last twelve months are one calendar year, and one year gets no head
+                const oneYear = key === 'eras' && await h.page.locator('#ins-what .era-year').count() === 1;
                 const measured = await sampleContrasts(h.page, now.map(([, sel, , , opts = {}]) => ({ sel, fill: !!opts.fill, ring: !!opts.ring })));
                 now.forEach(([what, sel, min, perAccent, opts = {}], j) => {
                   const r = measured[j];
+                  if (!r && opts.years && oneYear) return;
                   if (!r) { missing.push(`${theme} ${vp} ${key}: nothing matches ${sel}`); return; }
                   if (opts.ring && !(r.focusVisible && r.style !== 'none' && r.width >= 2)) missing.push(`${theme} ${key}: no 2px focus ring on ${sel} (${JSON.stringify(r)})`);
                   rows.push({ theme, vp, page: key, accent: perAccent ? accentName : 'any', what, min, ratio: r.ratio, fg: r.fg, bg: r.bg });
