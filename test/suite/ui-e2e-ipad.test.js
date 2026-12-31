@@ -125,7 +125,7 @@ describe('the app on an iPad', UI, () => {
       for (const [path, tab] of [['/library', ['/library']], ['/stats', ['/stats']], ['/settings', []], ['/', ['/']]]) {
         await page.setViewportSize(LANDSCAPE);
         await page.locator(`.side a[data-nav="${path}"]`).click();
-        await page.waitForURL(`${S.origin}${path}`);
+        await page.waitForURL((url) => url.pathname === path); // (Activity adds its range to the address)
         await waitView(page);
         await page.setViewportSize({ width: 400, height: 834 });
         await waitUntil(async () => JSON.stringify(await lit()) === JSON.stringify(tab), { message: `${path}: ${JSON.stringify(await lit())}` });
