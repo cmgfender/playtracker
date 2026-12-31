@@ -1,3 +1,4 @@
+import { draftWriter, draftPath, draftPick, draftRef, copyEvidence } from '../memory-draft.js';
 import { systemArt } from '../console-art.js';
 import { MEMORY_PARTS, fixedPart, isGift, launchPart, partLabel, validPart } from '../memory-periods.js';
 import { exactPlaytime } from '../playtext.js';
@@ -67,9 +68,47 @@ export async function rememberGames(view, stale) {
     await state.memoryDraft.saving.catch(() => {});
     if (stale()) return;
   }
-  const {items,systems:all,calendar_parts:calendar,igdb,owned=[],across_systems:across} = await api('/librarian/classics');
+  const prior=state.memoryDraft;
+  if (prior?.writer?.pending) await prior.writer.flush().catch(()=>{});
+  if (stale()) return;
+  const {items,systems:all,calendar_parts:calendar,igdb,owned=[],across_systems:across,draft:summary} = await api('/librarian/classics');
+  if (stale()) return;
+  const local=prior?.writer?.error || prior?.writer?.pending;
+  const checkpoint=!local && summary?.saved_at ? await api(draftPath,{live:true}) : null;
+  if (stale()) return;
+  const place=local ? prior.place : checkpoint?.data;
+  const revision=checkpoint?.revision || summary?.revision;
+  const refs=new Map([...items,...(checkpoint?.games || [])].map(g=>[draftRef(g),g]));
+  for (const g of checkpoint?.catalog || []) {
+    if (!refs.has(draftRef(g))) refs.set(draftRef(g),{...g,unavailable:true});
+  }
+  let changed=0;
+  if (revision && !local) {
+    state.memoryDraft={picks:new Map(),skipped:new Set(place?.skipped || [])};
+    state.memoryLater=new Map();
+    if (place) {
+      Object.assign(state.memoryDraft,{platform:place.platform,query:place.query,year:place.year,
+        by:place.by,touring:place.touring,deciding:place.deciding});
+      state.memorySystems=place.route;
+      for (const answer of place.picks) {
+        const game=refs.get(answer.ref);
+        if (!game) { changed++; continue; }
+        const pick={...answer,game};
+        if (game.unavailable || answer.copies!==copyEvidence(game)) { pick.separate=false; changed++; }
+        state.memoryDraft.picks.set(key(game),pick);
+      }
+      for (const ref of place.maybes) {
+        const game=refs.get(ref);
+        if (game) {
+          if (game.unavailable || game.possible?.length) changed++;
+          state.memoryLater.set(memorySlot(game),game);
+        }
+        else changed++;
+      }
+    }
+  }
   // (without IGDB, a system with no built-in games would only show an empty list)
-  const systems = all.filter(s => igdb || [...items,...owned].some(g => g.platform === s.key));
+  const systems = all.filter(s => igdb || [...items,...owned,...(checkpoint?.games || [])].some(g => g.platform === s.key));
   if (stale()) return;
   const titlesInCatalog=new Set([...items,...owned].map(g=>fold(g.title)));
   const findTitle=text=>memorySearch(text,systems,titlesInCatalog);
@@ -78,14 +117,16 @@ export async function rememberGames(view, stale) {
   // RetroAchievements files nor permission to save survive a page change.
   const draft = state.memoryDraft ??= { picks: new Map(), skipped: new Set() };
   const { picks, skipped } = draft;
+  const writer=draft.writer ??= revision && !window.vestigoApp?.readOnly
+    ? draftWriter(api,revision,()=>state.memoryDraft===draft) : null;
   let platform = draft.platform==='all' || systems.some(s => s.key === draft.platform) ? draft.platform : 'all', query = '', year = '', reviewing = false, busy = false, approved = null;
   let records = [], batches = [], page = 0, more = false, token = 0, loading = false, failed = false, timer, browseY = 0;
   let saved = [], lookupFailed = false, limit = 24, by = !!draft.by;
   let retro = null, clues = new Map(), visible = [];
   const current = new Date().getFullYear();
   const q = s => view.querySelector(s);
-  // The list is a browsing preference. Unsaved plays, maybes and filters
-  // stay in this document and cannot be replayed from the bookmark.
+  // The legacy device bookmark remembers only systems and positions.
+  // The library draft is authoritative for answers and the current view.
   const bookmark = 'vestigo.remember.systems';
   let storage;
   if (!state.household) {
@@ -100,6 +141,7 @@ export async function rememberGames(view, stale) {
   const candidates = new Map(items.filter(g=>!g.possible?.length && !g.hidden).map(g=>[memorySlot(g),g]));
   const already = new Set(owned.map(memorySlot));
   for (const [id,g] of later) {
+    if (g.unavailable || g.possible?.length) continue;
     if (already.has(id) || (!candidates.has(id) && !g.igdb_id)) later.delete(id);
   }
   const groups = new Map();
@@ -109,6 +151,7 @@ export async function rememberGames(view, stale) {
   }
   let touring = false, deciding = false, choosing = false, chosen = new Set(), expandedSystems = false;
   let pageOfGames, activeGroup, removed, returnTo;
+  expandedSystems=!!place?.expanded;
   // Only keep catalog pages in this view. Never persist provider records,
   // titles, picks or history in the device bookmark.
   const visits=new Map();
@@ -136,6 +179,16 @@ export async function rememberGames(view, stale) {
     `<optgroup label="${esc(family)}">${systems.filter(s => s.family === family).map(s => option(s.key,s.label,s.key === platform)).join('')}</optgroup>`).join('');
   view.innerHTML = `<div class="page-h mem-title"><h1>Remember old games</h1></div>
     <div class="memories">
+      <section class="mem-draft" hidden aria-label="Remember old games draft">
+        <div><strong role="status"></strong><small></small></div>
+        <button type="button" class="link linkbtn" data-retry-draft hidden>Retry</button>
+        <button type="button" class="link linkbtn" data-open-maybes hidden>View Maybes</button>
+        <button type="button" class="btn sm" data-pause>Pause &amp; leave</button>
+        <details><summary>Clear draft</summary><p>Remove your picks, Maybes and browsing progress? Your saved games won’t change.</p>
+          <button type="button" class="btn sm" data-discard>Yes, clear draft</button>
+          <button type="button" class="link linkbtn" data-keep>Keep draft</button>
+        </details>
+      </section>
       <button type="button" class="btn sm mem-more-systems" hidden>Browse other games</button>
       <section class="mem-select" hidden aria-labelledby="mem-which">
         <div class="mem-selector-top">
@@ -217,7 +270,7 @@ export async function rememberGames(view, stale) {
     button.disabled = !chosen.size && !route.ids.length;
     button.textContent = chosen.size ? 'Show games' : route.ids.length ? 'Clear my systems' : 'Show games';
     const first = labels[chosen.values().next().value];
-    q('.mem-storage').textContent = storage && !state.household ? 'This device remembers your place in the built-in games. Save your picks before leaving.' : 'Save your picks before you close or reload.';
+    q('.mem-storage').textContent = writer ? 'Your place, picks and Maybes save automatically.' : 'Save your picks before you close or reload.';
     q('.mem-selector-actions p').innerHTML = chosen.size
       ? esc(plural(chosen.size,'system')) + `<span> · ${esc(chosen.has(route.active) ? 'Continue with '+labels[route.active] : 'Start with '+first)}</span>`
       : route.ids.length ? 'Your games and picks will stay.' : 'Pick a system.';
@@ -369,7 +422,7 @@ export async function rememberGames(view, stale) {
     if (!button) return;
     button.hidden = !deciding && !later.size;
     button.textContent = deciding ? 'Back to games' : 'Maybes ('+later.size+')';
-    if (!deciding) q('.mem-topline p').textContent = later.size ? 'Maybes last until you close or reload.' : 'Unsure? Mark it Maybe and decide later.';
+    if (!deciding) q('.mem-topline p').textContent = later.size ? (writer ? 'Maybes stay in your draft until you decide.' : 'Maybes last until you close or reload.') : 'Unsure? Mark it Maybe and decide later.';
     q('.mem-later-note').hidden = !deciding;
   }
   function drawTrail() {
@@ -416,7 +469,7 @@ export async function rememberGames(view, stale) {
         <p>${deciding ? 'Remove anything you don’t recognize.' : ''}</p>
         <button type="button" class="link linkbtn" data-see-later></button>
       </div>
-      <p class="mem-later-note">Maybes stay here until you close or reload the app.</p>`;
+      <p class="mem-later-note">${writer?'Come back to these whenever you like.':'Maybes stay here until you close or reload the app.'}</p>`;
     showLater();
   }
   function suggestions() {
@@ -706,13 +759,14 @@ export async function rememberGames(view, stale) {
         </div>
       </div>
       ${otherCopy(g,labels)}
+      ${g.unavailable ? '<p class="mem-copy">This copy is already in your library. Your answers are still here. Remove it from the draft to continue.</p>' : ''}
       ${g.possible?.length ? `<div class="mem-copy"><b>Is this the copy you already have?</b>
         <p>We don’t know its exact system. Check your saved game before adding another.</p>
         ${g.possible.map(x=>`<a class="lr-hit" data-link href="/librarian/review?game=${x.id}"><span><b>Check ${esc(x.title)}</b><small>${esc(x.system || 'System unknown')}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
         <label class="mem-finish"><input type="checkbox" data-separate ${pick?.separate?'checked':''}> This is a different copy on ${esc(labels[g.platform])}. Keep its hours separate.</label></div>` : ''}
       <div class="mem-choices" role="group" aria-label="${esc(g.title + ' · ' + labels[g.platform])}">
-        <button class="btn sm" data-pick="played" aria-pressed="${!!pick && !finished(pick.status)}">Played</button>
-        <button class="btn sm" data-pick="beaten" aria-pressed="${finished(pick?.status)}">Beat it</button>
+        <button class="btn sm" data-pick="played" ${g.unavailable?'disabled':''} aria-pressed="${!!pick && !finished(pick.status)}">Played</button>
+        <button class="btn sm" data-pick="beaten" ${g.unavailable?'disabled':''} aria-pressed="${finished(pick?.status)}">Beat it</button>
         ${uncertain ? `<button class="btn sm ghost" data-maybe aria-pressed="${savedForLater}">${deciding ? 'Remove' : savedForLater ? 'Maybe ✓' : 'Maybe'}</button>`
           : `<button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button>`}</div>
       ${pick ? `<div class="mem-edit">
@@ -823,7 +877,7 @@ export async function rememberGames(view, stale) {
     }
     const available = games.filter(g => !skipped.has(g.platform + ':' + key(g)));
     if (guided) {
-      const group = deciding ? [...later].map(([id,g])=>g.igdb_id ? g : candidates.get(id)) : activeGroup?.games || [];
+      const group = deciding ? [...later.values()] : activeGroup?.games || [];
       visible = group.map(g=>picks.get(key(g))?.game ||
         selected.find(x=>(!g.igdb_id || !x.igdb_id) && memorySlot(x)===memorySlot(g)) || memoryArtwork(g,records));
       hiddenMatches = [];
@@ -920,7 +974,7 @@ export async function rememberGames(view, stale) {
     loading = igdb && (platform!=='all' || (across && fold(match.title).length>=2)) && (!match.platform || match.platform===platform) && !focused;
     draw();
     function refresh() {
-      if (mine !== token || stale()) return;
+      if (mine !== token || stale() || !view.contains(browse)) return;
       // Keep active fields, taps and selections stable when results arrive.
       if (list.querySelector('.mem-details[open]') || list.contains(document.activeElement) || reviewing || onlyPicked || busy || choosing) {
         showCount();
@@ -1212,6 +1266,7 @@ export async function rememberGames(view, stale) {
             deciding || onlyPicked || busy || choosing || reviewing || failed) return;
         if (pageOfGames[before+1]) visit(id,before+1);
         else draw();
+        trackVisit();
       });
     }
     if (b.hasAttribute('data-refresh')) return draw();
@@ -1323,7 +1378,12 @@ export async function rememberGames(view, stale) {
     } else if (previous) {
       const index=Array.from(picks.keys()).indexOf(id);
       picks.delete(id);
-      if (stalePick===id) return rerender();
+      if (stalePick===id) {
+        // The next view reads the library draft. Start this write before
+        // rerender detaches the row and its deferred event handler.
+        trackVisit();
+        return rerender();
+      }
       removed={id,index,game,pick:previous};
     }
     else {
@@ -1440,12 +1500,24 @@ export async function rememberGames(view, stale) {
     error.textContent = '';
     try {
       if (!reviewing) {
+        const duplicate=[...picks.values()].findIndex(p=>p.game.unavailable);
+        if (duplicate>=0) {
+          const game=[...picks.values()][duplicate].game;
+          throw Object.assign(new Error(game.title+' is already in your library. Remove this pick to continue.'),{pickIndex:duplicate,field:'[data-skip]'});
+        }
         const rows = memoryRows(picks);
         const body = { remember:true, rows };
+        if (writer) body.draft_revision=restoring ? writer.revision : await checkpointNow();
+        if (stale()) return;
         const p = await api('/playthroughs/bulk?dry_run=true',{method:'POST',body});
         if (stale()) return;
         const delta = p.effect.total.after - p.effect.total.before;
         const chosen = Array.from(picks.values(), p => p.game);
+        const distinct=new Set(), repeated=new Set();
+        for (const {title} of rows) {
+          if (distinct.has(title)) repeated.add(title);
+          distinct.add(title);
+        }
         const edition=(r,i)=>r.title+' · '+labels[r.platform]+' · '+chosen[i].year;
         const jump=rows.length>6 ? `<div class="mem-review-tools">
           <p>${plural(rows.length,'game')} · ${plural(new Set(rows.map(r=>r.platform)).size,'system')} · ${delta ? exactPlaytime(delta)+' added' : 'No hours added'}</p>
@@ -1456,7 +1528,7 @@ export async function rememberGames(view, stale) {
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + jump + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · Released ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
-            <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(edition(r,i))}">Edit</button>
+            <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(repeated.has(r.title) ? edition(r,i) : r.title)}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}${r.rating ? `<span>You rated it ${r.rating/2} of 5.</span>` : ''}</div>
             ${otherCopy(chosen[i],labels)}${r.minutes && r.year && r.part!=='gift' ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part,r.kept_playing ? null : r.status_year)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>
@@ -1470,6 +1542,8 @@ export async function rememberGames(view, stale) {
         review.querySelector('h2').focus({preventScroll:true});
         window.scrollTo(0,0);
       } else if (approved) {
+        if (writer) approved.draft_revision=await checkpointNow();
+        if (stale()) return;
         draft.saving = api('/playthroughs/bulk',{method:'POST',body:approved});
         const result = await draft.saving;
         if (!Array.isArray(result?.game_ids) || !result.game_ids.length || result.items?.length !== approved.rows.length) {
@@ -1493,7 +1567,7 @@ export async function rememberGames(view, stale) {
       }
     } catch (err) {
       if (stale()) return;
-      if (reviewing && approved && uncertainSave(err)) {
+      if (reviewing && approved && draft.saving && uncertainSave(err)) {
         approved = null;
         inspectSave = true;
         error.textContent = 'Couldn’t confirm the save. Check recent fixes before adding these games again.';
@@ -1511,9 +1585,167 @@ export async function rememberGames(view, stale) {
       }
       error.textContent = err.message;
     }
-    finally { delete draft.saving; busy = false; browse.inert = false; actions(); }
+    finally {
+      delete draft.saving;
+      busy = false;
+      browse.inert = false;
+      actions();
+      if (!stale() && !inspectSave && !writer?.error && state.memoryDraft===draft) trackVisit();
+    }
   };
-  const params = new URLSearchParams(location.search);
+  // Keep only answers and a position, never the preview response or a
+  // pending Save action. Reopening review always runs a fresh dry run.
+  const panel=q('.mem-draft');
+  let restoring=true, leaving=false, scrollTimer, started=!!place, savedScroll=0;
+  const activeDraft=()=>!stale() && view.contains(browse) && !leaving && state.memoryDraft===draft;
+  function position() {
+    const scroll=Math.max(0,Math.round(window.scrollY || 0));
+    if (!scroll || choosing) return {scroll};
+    const cards=reviewing ? review.querySelectorAll('.mem-line') : list.querySelectorAll('[data-i]');
+    for (const card of cards) {
+      const rect=card.getBoundingClientRect();
+      if (rect.bottom<=0) continue;
+      if (rect.top>0) break;
+      const game=reviewing ? [...picks.values()][Number(card.querySelector('[data-edit]').dataset.edit)]?.game : visible[card.dataset.i];
+      if (game) return {scroll,anchor:draftRef(game),inset:Math.round(-rect.top)};
+    }
+    return {scroll};
+  }
+  function snapshot() {
+    const stage=choosing ? 'systems' : reviewing ? 'review' : onlyPicked ? 'picks' : 'browse';
+    const pages=touring && pageOfGames?.[route.positions[platform]]?.extra ? batches.map(batch=>batch.map(draftRef)) : [];
+    return {v:1,picks:[...picks.values()].map(draftPick),maybes:[...later.values()].map(draftRef),skipped:[...skipped],
+      stage,platform,query:search.value,year:filter.value,by,touring,deciding,expanded:expandedSystems,
+      route:{ids:[...route.ids],active:route.active,positions:{...route.positions}},
+      filter:pickSearch.value,offset:pickOffset,limit,pages,more,source:returnTo,
+      ...(choosing ? {choosing:[...chosen],selector:selector.value} : {}),...position()};
+  }
+  function draftStatus() {
+    if (!activeDraft()) return;
+    panel.hidden=!writer && !started;
+    q('[data-open-maybes]').hidden=!later.size || reviewing || choosing || (touring && !onlyPicked) || busy;
+    const issue=writer?.error,conflict=issue?.status===409;
+    const total=[picks.size && plural(picks.size,'pick'),later.size && plural(later.size,'Maybe')].filter(Boolean).join(' · ');
+    const status=panel.querySelector('strong');
+    const label=!writer ? 'Only here for this visit' :
+      !started ? 'Saves automatically' : issue ? (conflict?'Draft changed elsewhere':'Draft not saved') : writer.pending ? 'Saving draft…' : 'Draft saved';
+    if (status.textContent!==label) status.textContent=label;
+    panel.querySelector('small').textContent=issue ? (conflict ? 'Your edits here are still on this screen. Reload to use the newer draft.' :
+      'Keep this page open. '+issue.message) : changed ? 'Your library changed. Please check your picks.' :
+      total || (started ? 'Your place is saved. Games are added only after review.' : 'Come back anytime. Picks and Maybes stay in this library.');
+    q('[data-retry-draft]').hidden=!issue;
+    q('[data-retry-draft]').textContent=conflict ? 'Reload newer draft' : 'Retry';
+    q('[data-pause]').hidden=!writer || !started;
+    q('[data-pause]').disabled=!started || !!issue || busy;
+    panel.querySelector('details').hidden=!writer || !started || !!issue || busy;
+  }
+  async function checkpointNow() {
+    clearTimeout(scrollTimer);
+    started=true;
+    if (!writer) { draftStatus(); return; }
+    const data=snapshot();
+    draft.place=data;
+    savedScroll=data.scroll;
+    const result=writer.flush(data);
+    draftStatus();
+    return result;
+  }
+  function trackVisit() {
+    if (!activeDraft() || restoring || busy || inspectSave) return;
+    if (!started && !choosing && !touring && !picks.size && !later.size && !skipped.size && !search.value && !filter.value && platform==='all') return;
+    checkpointNow().catch(draftStatus);
+  }
+  function moved() {
+    if (!started || !activeDraft() || restoring || busy) return;
+    clearTimeout(scrollTimer);
+    if (Math.abs(window.scrollY-savedScroll)>8) scrollTimer=setTimeout(trackVisit,350);
+  }
+  const hide=()=>{ if (document.visibilityState==='hidden' && started) trackVisit(); };
+  const leave=()=>{ if (started) trackVisit(); };
+  const retry=()=>{ if (writer?.error && writer.error.status!==409) trackVisit(); };
+  if (writer) {
+    writer.notify=draftStatus;
+    const root=q('.memories');
+    const record=e=>{
+      if (restoring || busy || panel.contains(e.target) || e.target.matches('input[type=file]')) return;
+      if (e.type==='toggle') {
+        const row=e.target.closest('[data-i]');
+        if (!row || !e.target.matches('.mem-details') || !visible[row.dataset.i]) return;
+        if (!!picks.get(key(visible[row.dataset.i]))?.open===e.target.open) return;
+      }
+      // Row replacements can detach a button before the event bubbles.
+      // Run after the handler has applied its complete state change.
+      queueMicrotask(trackVisit);
+    };
+    for (const name of ['input','change','click','toggle']) root.addEventListener(name,record,true);
+    window.addEventListener('scroll',moved,{passive:true});
+    window.addEventListener('pagehide',leave);
+    document.addEventListener('visibilitychange',hide);
+    window.addEventListener('online',retry);
+    state.onLeave=()=>{
+      draft.reopenPicks=busy && !reviewing;
+      leave();
+      leaving=true;
+      clearTimeout(scrollTimer);
+      writer.notify=null;
+      window.removeEventListener('scroll',moved);
+      window.removeEventListener('pagehide',leave);
+      document.removeEventListener('visibilitychange',hide);
+      window.removeEventListener('online',retry);
+    };
+  }
+  q('[data-open-maybes]').onclick=()=>{
+    const id=route.active || later.values().next().value?.platform;
+    if (!id || busy) return;
+    if (!route.active) route=memorySystems(systems,{ids:[id]});
+    if (onlyPicked) back.click();
+    visit(id,undefined,true);
+    trackVisit();
+  };
+  q('[data-keep]').onclick=()=>{ panel.querySelector('details').open=false; };
+  q('[data-retry-draft]').onclick=()=>{
+    if (writer.error?.status===409) {
+      delete state.memoryDraft;
+      delete state.memoryLater;
+      delete state.memorySystems;
+      rerender();
+    } else trackVisit();
+  };
+  async function finishVisit(clear) {
+    if (!writer || busy || !activeDraft()) return;
+    busy=true;
+    browse.inert=chooser.inert=review.inert=true;
+    actions();
+    draftStatus();
+    try {
+      if (clear) await writer.flush(null);
+      else await checkpointNow();
+      if (!activeDraft()) return;
+      if (clear) {
+        delete state.memorySystems;
+        delete state.memoryLater;
+        try { storage?.removeItem(bookmark); } catch { /* unavailable */ }
+      }
+      delete state.memoryDraft;
+      if (clear) navigate('/librarian/remember',{replace:true});
+      else navigate('/librarian',{replace:true});
+    } catch { /* Keep the editable draft visible with the retry action. */ }
+    finally {
+      busy=false;
+      if (activeDraft()) {
+        browse.inert=chooser.inert=review.inert=false;
+        actions();
+        draftStatus();
+      }
+    }
+  }
+  q('[data-pause]').onclick=()=>finishVisit(false);
+  q('[data-discard]').onclick=()=>finishVisit(true);
+  // A link to a particular game or console is a one-time starting point.
+  // Reloading after moving on should open the current draft instead.
+  const params = new URLSearchParams(place && history.state?.rememberStarted ? '' : location.search);
+  if (location.search && !history.state?.rememberStarted)
+    history.replaceState({...history.state,rememberStarted:true},'');
   const requested = params.get('system');
   const initial = systems.some(s => s.key === requested) ? requested : platform;
   // Only accept a local catalog title. Never pass arbitrary URL text to IGDB.
@@ -1530,11 +1762,60 @@ export async function rememberGames(view, stale) {
     draft.year = '';
     skipped.delete(match.platform + ':' + key(match));
   }
+  const resume=place && !requested && !target && !params.has('systems');
+  if (resume && place.pages?.length && route.active===platform) {
+    const savedPages=place.pages.map(batch=>batch.map(ref=>refs.get(ref)).filter(g=>g && !g.unavailable));
+    visits.set(platform,{batches:savedPages,records:savedPages.flat(),page:savedPages.length-1,more:place.more,
+      pages:sets(platform).concat(memoryExtras(platform,[...items,...owned],savedPages))});
+  }
   if (!requested && !target && route.active && (draft.touring || params.has('systems'))) {
     visit(route.active,undefined,!!draft.deciding && !!later.size);
   } else {
     draft.touring = draft.deciding = false;
     switchSystem(initial, !!match || initial === platform);
   }
-  if (picks.size && params.has('draft')) back.click();
+  if (resume) {
+    if (place.source && route.ids.includes(place.source.id)) { returnTo=place.source; drawTrail(); }
+    if (place.limit>limit) { limit=place.limit; draw(); }
+    if (place.stage==='systems') {
+      chooseSystems();
+      chosen=new Set(place.choosing);
+      selector.value=place.selector;
+      drawGrid();
+      selectionStatus();
+    } else if (place.stage==='picks' && picks.size) {
+      onlyPicked=true;
+      q('.mem-controls').hidden=q('.mem-sources').hidden=true;
+      pickSearch.value=place.filter;
+      pickOffset=place.offset;
+      draw();
+    } else if (place.stage==='review' && picks.size && !changed) {
+      await go.onclick();
+      if (stale()) return;
+    }
+  }
+  if (params.has('maybes') && later.size && !deciding && !reviewing && !choosing) {
+    const id=route.active || later.values().next().value.platform;
+    if (!route.active) route=memorySystems(systems,{ids:[id]});
+    visit(id,undefined,true);
+  }
+  if (picks.size && params.has('draft') && !onlyPicked && !reviewing && !choosing) back.click();
+  draftStatus();
+  // The router builds #view hidden. Measuring a card before it is shown
+  // yields zero, and an iPhone page transition would reset the position.
+  const restorePosition=()=>{
+    if (!activeDraft()) return;
+    restoring=false;
+    if (params.has('maybes') || params.has('draft')) { trackVisit(); return; }
+    if (!resume) return;
+    const lines=reviewing ? Array.from(review.querySelectorAll('.mem-line')) : [];
+    const cards=reviewing ? Array.from(picks.values(),p=>p.game) : visible;
+    const index=cards.findIndex(g=>draftRef(g)===place.anchor);
+    const node=reviewing ? lines[index] : list.querySelector('[data-i="'+index+'"]');
+    const y=node ? window.scrollY+node.getBoundingClientRect().top+place.inset : place.scroll;
+    savedScroll=y;
+    window.scrollTo(0,y);
+  };
+  if (view.hidden || view.hasAttribute('aria-busy')) view.restoreRemember=restorePosition;
+  else restorePosition();
 }

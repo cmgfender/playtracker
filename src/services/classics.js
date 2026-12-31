@@ -269,11 +269,22 @@ export async function discoverClassics(db, igdb, params) {
   return { items, more:records.length === size && page < 99 };
 }
 
-export function checkMemories(db, rows, igdb) {
+// Retain only releases verified by this library's provider. Never accept
+// provider metadata supplied by the browser as evidence for a later save.
+export function draftRelease(igdb, id) {
+  return igdb?.configured() && cacheFor(igdb).choices.get(id);
+}
+export function draftCards(db, releases) {
+  const missing=knownGames(db);
+  return Object.values(releases).map(x=>missing(x.game) || {...x.game,unavailable:true});
+}
+
+export function checkMemories(db, rows, igdb, retained={}) {
   const missing = knownGames(db);
   const selected = new Map(), matched = new Set();
   const verified = rows.map((row,pickIndex) => {
-    const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
+    const ref=row.platform+':'+row.igdb_id;
+    const choice = row.igdb_id != null && igdb?.configured() && (draftRelease(igdb,ref) || retained[ref]);
     const found = row.igdb_id == null ? classics().find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     const game = found && missing(found);
     const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];

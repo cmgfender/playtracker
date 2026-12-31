@@ -8,7 +8,7 @@ A player could pick only one system at a time. Saving several games could send t
 
 - A saved game could shift an unseen title to the previous group. Already recorded copies reserve their positions. Every built-in system is tested by removing the first game and comparing the remaining groups.
 - Later results could fill an earlier partial group and skip games. Each provider page now starts a fresh group. A test with 48 additional releases in two responses found all 48 exactly once.
-- A device bookmark could be written after switching into a household with the picker open. Household mode is checked on read and again at write. Clearing the list preserves game data. Unsaved games and Maybes stay in memory.
+- A device bookmark could be written after switching into a household with the picker open. Household mode is checked on read and again at write. Clearing the list preserves game data. The later draft work below supersedes the original in-memory behavior.
 - The system picker obscured too many choices at double text size. The storage notice moved above the list and the footer now uses a shorter count. Compact game details reduce movement when marking a game. Narrow layouts were checked again.
 - The separate review now labels the release year explicitly. Seeing another game in the series or giving an earlier game a year can suggest a next step. Neither action copies answers to another game.
 
@@ -60,7 +60,7 @@ node --test --test-concurrency=1 test/suite/ui-e2e-my-systems.test.js
 - Returning players could land on a whole set of games already saved. Browse past those sets in both directions while preserving the original grouping. Keep partially saved sets visible, let players jump to release years and provide a way back after following a series suggestion.
 - A collapsed card hid the confirmation after **Beat it**. The card now shows the outcome when closed and moves it into the editor when open. Removing a pick now offers **Undo removal** with hours, choices and original order intact.
 - Finding one late mistake took a long scroll. **View picks** uses short pages and recognizes hardware names from the picker. The review still covers the whole batch and can jump by title, system and release year. After saving, the receipt shows five games first and can expand.
-- A server update could refresh a long, unfinished visit. Defer automatic reloads during a visit with unsaved choices. Request the browser's leave warning for pending picks where supported. A forced quit or reload can still lose unsaved games and Maybes.
+- A server update could refresh a long, unfinished visit. Defer automatic reloads during a visit with unsaved choices. Warn on leaving before a save finishes. The draft work below covers completed checkpoints across restarts.
 - Prior checks caught a corner radius outside the design scale and a test that could choose any of three fields. Use the existing 16px radius and target the play-year field by its visible label.
 
 ### Verification
@@ -83,3 +83,18 @@ node --test --test-concurrency=1 test/suite/ui-e2e-{my-systems,quick-log,librari
 - On each isolated engine the page recovered from the wrong year, a spelling error and the wrong platform in succession. The existing pick stayed selected and no dates or game rows were created. The long walkthrough also checks that the chosen layout stays open on each system.
 
 - With doubled text in a 320px Safari frame, the Game Boy Advance dropdown widened the page by a pixel. Bound the field to its grid column and leave room for its focus ring. The final 66 measurements stayed within the original widths.
+
+## Returning over several visits
+
+- The old device bookmark could remember systems but lost picks and Maybes on exit. Store a separate, revisioned draft per library and show its status. Resume from Librarian, including when the only unfinished work is a Maybe. Clearing a draft asks first and leaves saved games alone.
+- Keep the console picker, console order, current group, current catalog pages, prompted series return, search, filters, expanded details, hours, play windows, ratings, routine calculator, the page of picks and the last visible card. Wait for the page to be visible before measuring it. A console link only chooses the starting point once.
+- A late search could try to draw on the next page. Discard replies for a detached view. Five browser cases also exposed inaccessible Edit targets after the edition labels changed. Restore the short name for unique titles, with the system and year for repeated titles.
+- Opening a saved review runs a new preview. A sync that added a selected copy no longer drops the answers. Preserve them for comparison and require removal of the duplicate. Saving games and retiring those picks use one transaction. Maybes survive. Undo does not queue a second save.
+- Confirm the last request again if its response was lost. Block stale edits after a second tab writes, after clearing and after a library replacement. Drafts never grant permission to add games. A forced close during an unconfirmed write can lose the latest changes. Uploaded progress files must be selected again.
+
+### Verification
+
+- Node 26.15.1 passed 1,920 related checks, zero skipped, including two full database reopen paths, review rollback, stale revisions, Undo, invalid inputs, missing provider cache and an embedded backup restore. An additional two-member household test passed after restart. The local API harness used an in-process transport because local listener creation was unavailable. Lint and type checks passed.
+- Ran six page walkthroughs on each of the server and embedded iPhone runtimes, with synthetic data. Reopened on the second page of 30 picks across 15 systems, in a filtered Game Boy Advance search, while editing game 30 and on a later catalog set out of 48 extra releases. The long batch saved 74 hours once and undid cleanly.
+- Reopened both Golden Sun editors with a Christmas play window, 22 and 37 hours, a routine, a rating and Advance Wars as a Maybe. Checked two consecutive review reloads, a separate later save of the Maybe, declined duplicate hours after sync, a lost connection, retry and an older tab after a clear. No game was added by resuming.
+- In desktop Safari, closed and reopened an isolated preview tab with Golden Sun beaten, 22 hours and Advance Wars as a Maybe. Pause and Continue returned to the same Maybes screen. This preview simulates storage. The database tests above exercise actual persistence. Browser automation for the integrated app is in CI. No physical phone or production library was used.

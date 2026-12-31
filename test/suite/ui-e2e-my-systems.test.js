@@ -216,7 +216,9 @@ for(const runtime of ['server','ios']) test('My systems • a long visit with an
     }
     await fits();
   }
-  assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
+  await page.locator('.mem-draft').getByText('Draft saved',{exact:true}).waitFor();
+  assert.equal((await s.ok('/librarian/overview')).draft.picks,14);
+  assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
   await click('[data-mem-back]');
   assert.equal(await page.locator('.mem-game').count(),12);
   for (const alias of ['GBA SP','NES','Sony PS2','PS one','Nintendo DS Lite']){
@@ -289,6 +291,75 @@ for(const runtime of ['server','ios']) test('My systems • a wrong release year
   await page.locator('.mem-review').waitFor();
   assert.match(await page.locator('.mem-review').innerText(),/No dates or hours added/);
   assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(rec.consoleErrors,[]);
+});
+
+for (const runtime of ['server','ios']) test('My systems • resume drafts, review without saving and keep Maybes on '+runtime,{skip:skipReason || false},async t=>{
+  const {page,s,rec}=await fixture(t,runtime);
+  const card=name=>page.getByRole('article',{name,exact:true});
+  const click=selector=>page.locator(selector).click();
+  const ready=()=>page.locator('.mem-draft').getByText('Draft saved',{exact:true}).waitFor();
+  const reload=async()=>{
+    await ready();
+    await page.reload();
+    await waitView(page);
+    await ready();
+  };
+  const count=()=>s.db.prepare('SELECT count(*) n FROM games').get().n;
+  await page.goto(s.origin+'/librarian/remember');
+  await waitView(page);
+  await click('.mem-intro [data-edit-systems]');
+  await click('[data-console=gba]');
+  await page.locator('[data-filter-consoles]').fill('Nintendo 64');
+  await reload();
+  assert.equal(await page.locator('[data-filter-consoles]').inputValue(),'Nintendo 64');
+  await click('[data-console=n64]');
+  await click('[data-start-systems]');
+  const first=card('Golden Sun');
+  await first.locator('[data-pick=beaten]').click();
+  await first.locator('[data-quick-time]').click();
+  await first.locator('summary').click();
+  await first.locator('[data-gift]').click();
+  await first.locator('[data-when]').selectOption('2001');
+  await first.locator('[data-period=gift-3]').click();
+  await first.locator('[data-rate="8"]').click();
+  await card('Advance Wars').locator('[data-maybe]').click();
+  await reload();
+  assert.equal(await first.locator('[data-hours]').inputValue(),'22');
+  assert.equal(await first.locator('[data-part]').inputValue(),'gift-3');
+  assert.equal(await first.locator('[data-rate="8"]').getAttribute('aria-checked'),'true');
+  await click('[data-see-later]');
+  await reload();
+  assert.equal(await page.locator('article.mem-game').count(),1);
+  await card('Advance Wars').waitFor();
+  await click('[data-return-games]');
+  await click('.mem-steps [data-visit=n64]');
+  await page.locator('[data-jump-set]').selectOption('3');
+  const games=await page.locator('.mem-game h3').allTextContents();
+  await click('[data-pause]');
+  await page.getByRole('link',{name:/Continue with 1 unsaved game/}).click();
+  await ready();
+  assert.deepEqual(await page.locator('.mem-game h3').allTextContents(),games);
+  await click('[data-go]');
+  await page.locator('.mem-review').waitFor();
+  await reload();
+  await page.locator('.mem-review').waitFor();
+  assert.match(await page.locator('.mem-review').innerText(),/Golden Sun/);
+  assert.doesNotMatch(await page.locator('.mem-review').innerText(),/Advance Wars/);
+  assert.equal(count(),0);
+  await click('[data-go]');
+  await page.getByRole('link',{name:/Continue with 1 Maybe/}).click();
+  await ready();
+  assert.equal(count(),1);
+  await card('Advance Wars').waitFor();
+  assert.equal(await page.locator('article.mem-game').count(),1);
+  await click('.mem-draft summary');
+  await click('[data-discard]');
+  await page.locator('.mem-intro [data-edit-systems]').waitFor();
+  assert.equal((await s.ok('/librarian/remember-draft')).data,null);
+  assert.equal(count(),1);
+  assert.deepEqual(invariantViolations(s.db),[]);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
 });

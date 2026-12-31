@@ -8,7 +8,7 @@ Remember old games has 658 built-in choices across 88 systems. The starter list 
 
 Open **Choose my systems**. Pick as many consoles, handhelds or computers as you like, in any order. Type a name like “Super Nintendo”, “PSX” or “GBA SP”, or jump to a family. You can paste several names separated by commas or line breaks. Choose **Add matching systems** to select the recognized models in order. If you only know a family such as Xbox, choose the right picture. Remove a mistaken system with the × next to its name. Choose **Show games**. You can change this list at any time. Choosing a system records no games, dates, ownership period or playtime.
 
-For example, choose Game Boy Advance, Nintendo DS and Nintendo 64. Both Golden Sun games for Game Boy Advance are near the top. Mark either one **Played** or **Beat it**. If another game looks familiar, mark it **Maybe** and come back to it during this visit. A Maybe stays out of your review and your library until you choose Played or Beat it. Closing or reloading the app clears unsaved choices, including Maybes.
+For example, choose Game Boy Advance, Nintendo DS and Nintendo 64. Both Golden Sun games for Game Boy Advance are near the top. Mark either one **Played** or **Beat it**. If another game looks familiar, mark it **Maybe** and come back to it whenever you like. A Maybe stays out of your review and your library until you choose Played or Beat it. You can save the games you’re sure about and leave every Maybe for another day.
 
 - Browse in groups of up to six. The years above a group describe its releases. Some recognizable titles appear first. The order is handpicked. Use the release-year menu to jump between groups. Fully saved groups drop out of the route. Within a group, already saved games keep their places so other games don’t slip past you.
 - When a game you marked or saved belongs to a known series, suggestions below the group can lead to another game on a system you chose. Try following Golden Sun to Dark Dawn on Nintendo DS. The link takes you to that card. Use the link back to Game Boy Advance to return to the same group. You still choose whether you played it.
@@ -16,7 +16,16 @@ For example, choose Game Boy Advance, Nintendo DS and Nintendo 64. Both Golden S
 - With IGDB connected, you can keep going into additional sets. Only the current system is looked up. When the next page needs a new request, choose **Find more games**. For a title, other releases or uncertain copies, choose **Search all games**.
 - Use **View picks** to see your choices across systems. In a long list, search by game or system. **Undo removal** restores the last pick you removed. **Review** shows the whole batch, including picks outside the current search. Use **Jump to a game** to check a specific copy before saving. After saving, **Keep browsing my systems** takes you back even if you saved games from several consoles.
 
-Solo libraries can keep the list of system IDs and the last built-in group on this device. Use **Change systems** and deselect everything to clear the list. This leaves your games intact. The device bookmark contains no game titles, dates, ratings, picks or hours. It clears on sign-out or library replacement. Households and devices with storage unavailable keep the list only during this visit. The extra IGDB results can change, so a new visit resumes on the built-in shelf.
+### Pick up where you left off
+
+Remember old games saves an unfinished visit in the current library. **Draft saved** means the library has your place. You can close the app or use **Pause & leave**. In Librarian, choose **Continue** or open **Remember old games** again. You can leave halfway through choosing systems, browsing a set, editing a game, sorting through Maybes or checking a long review.
+
+- Picks and Maybes stay separate. Only **Save** on the review page adds games and hours. When you return to a review, the app checks it again against your current library. If a sync added that copy while you were away, review your answers and remove the duplicate pick.
+- Every library has its own draft. Two people with separate household profiles can each pause and return. If two screens edit the same library, the older one will warn you before it can overwrite a newer draft.
+- If you see **Draft not saved**, keep the page open, reconnect and choose **Retry**. A forced close before the library confirms the save can lose the last edit. On older servers, **Only here for this visit** means unsaved choices last only while the page stays open.
+- **Clear draft** asks first. It removes the unfinished visit, including Maybes and browsing progress. Your saved games and hours stay intact. Restoring a different library clears the previous draft.
+
+The optional device bookmark stores only the console list and built-in group numbers for solo libraries. It clears on sign-out or library replacement. Household drafts use the member’s own library.
 
 ## Search or browse one system
 
@@ -46,7 +55,7 @@ The offline day references cover [Melee](https://www.mariowiki.com/SSBM), [Golde
 
 For a single year, uncheck **I beat it in 1996** if you don't remember finishing that year. If estimated play crosses into another year, the finish year starts at **Not sure**. If you explicitly set a later end year, that year is suggested unless you kept playing after finishing. You can choose a different year or leave the result undated. Review shows the status and estimated play window separately. After saving, each game has its own summary and link. If you added games on one system, you can continue browsing that same system.
 
-Switching tabs keeps the console, filters and unsaved choices in memory while the app stays open. Return to **View picks** to see choices across systems. Review the list again before saving. Reloading, signing out or replacing the library clears the draft. If you were matching a RetroAchievements file, choose it again when you return.
+**View picks** shows your choices across systems. If you were matching a RetroAchievements file, choose the file again when you return. The draft never keeps your upload.
 
 Duration ranges are approximate main-story guides. A blank personal duration adds no minutes. Open-ended and multiplayer games often have no useful story length. Skip lasts until you leave this page. **Review** shows all picks across systems before anything changes. Saving uses the existing playthrough journal, with one Undo for the batch.
 

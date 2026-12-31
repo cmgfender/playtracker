@@ -548,11 +548,16 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures');
+  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures') && path!=='/librarian/remember-draft';
   const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
     && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
   const finishRestore = restore && prepareOfflineRestore();
-  const answered = tapWaits(method !== 'GET');
+  const draftWrite=path==='/librarian/remember-draft' && method==='POST';
+  // Small checkpoints can finish during a close. A large batch must use
+  // normal fetch because browsers limit outstanding keepalive bodies.
+  if (draftWrite && !window.vestigoApp && opts.body?.length<16000) opts.keepalive=true;
+  if (draftWrite && typeof globalThis.AbortSignal?.timeout==='function') opts.signal=AbortSignal.timeout(15000);
+  const answered = draftWrite ? ()=>{} : tapWaits(method !== 'GET');
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
@@ -2084,6 +2089,8 @@ export async function route({ focus = false, returning = false } = {}) {
     view.day = drawnOn;
     afterRender(view);
     appChrome(name);
+    view.restoreRemember?.();
+    delete view.restoreRemember;
     arrived = routed;
     keepPlace();
     if (focus) focusPage(view);
@@ -2415,9 +2422,12 @@ async function probeServer() {
 // Mobile browsers can suspend timers as soon as the app is backgrounded.
 // A batch can span several trips to other pages. Keep the same document
 // through an update until the player saves or removes their choices.
-const unsavedMemories = () => !!(state.memoryDraft?.picks?.size || state.memoryDraft?.saving);
+const unsavedMemories = () => !!(state.memoryDraft?.picks?.size || state.memoryDraft?.saving ||
+  state.memoryDraft?.writer?.pending || state.memoryDraft?.writer?.error);
 window.addEventListener('beforeunload', e => {
-  if (state.noteDrafts?.size || unsavedMemories()) { e.preventDefault(); e.returnValue = true; }
+  const draft=state.memoryDraft;
+  if (state.noteDrafts?.size || draft?.saving || draft?.writer?.pending || draft?.writer?.error ||
+      (!draft?.writer && (draft?.picks?.size || state.memoryLater?.size))) { e.preventDefault(); e.returnValue = true; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

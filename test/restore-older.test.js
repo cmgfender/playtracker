@@ -204,3 +204,18 @@ test('A copy from before consoles had one name takes the names of this version',
   const {entries}=await h.call('/games/1');
   assert.deepEqual(entries.map(e=>e.platform).sort(),['manual','snes']);
 });
+
+test('A replacement library clears the active draft and rejects a delayed save from the old library',async t=>{
+  const h=fixture(t,SCHEMA_VERSION);
+  const path='/librarian/remember-draft';
+  const {revision}=await h.call(path);
+  const data={v:1,platform:'gba',touring:true,route:{ids:['gba']},picks:[],maybes:['gba:Golden Sun']};
+  const saved=await h.call(path,{revision,data});
+  h.restart();
+  const preview=await h.preview();
+  assert.deepEqual((await h.call(path)).data.maybes,data.maybes);
+  await h.restore(preview.token);
+  await h.call(path,{revision:saved.revision,data},409);
+  assert.equal((await h.call(path)).data,null);
+  h.clean();
+});

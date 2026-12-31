@@ -1114,3 +1114,24 @@ test('an MCP key reads the library of the member who made it, until it or the me
   await refused(b);
   assert.deepEqual(await titles(a),['Blue Prince']);
 });
+
+test('Remember old games keeps a separate draft for each household member through restart',async t=>{
+  const {alex,client,restart}=await fixture(t);
+  await alex.setup();
+  const guest=client();
+  await alex.add(guest);
+  const path='librarian/remember-draft';
+  const original=await alex.request(path);
+  const other=await guest.request(path);
+  assert.notEqual(original.revision,other.revision);
+  const data={v:1,route:{ids:['gba']},platform:'gba',picks:[],maybes:['gba:Golden Sun']};
+  const saved=await alex.request(path,{revision:original.revision,data});
+  await guest.request(path,{revision:saved.revision,data:null},409);
+  assert.deepEqual(await guest.request(path),other);
+  await guest.request(path,{revision:other.revision,data:{...data,maybes:['gba:Advance Wars']}});
+  await restart();
+  assert.deepEqual((await alex.request(path)).data.maybes,['gba:Golden Sun']);
+  assert.deepEqual((await guest.request(path)).data.maybes,['gba:Advance Wars']);
+  assert.equal((await alex.request('games')).total,0);
+  assert.equal((await guest.request('games')).total,0);
+});

@@ -1,3 +1,4 @@
+import { consumeDraft } from '../../services/remember-draft.js';
 import { fixedPart, knownPart } from '../../../public/memory-periods.js';
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
@@ -331,7 +332,8 @@ export function register(r, app, ctx) {
     const remember=c.body.remember===true;
     const touched=remember ? [] : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
     return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
-      const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
+      const retained=remember && c.body.draft_revision!==undefined ? consumeDraft(db,app.igdb,c.body.draft_revision,rows) : {};
+      const matches = remember ? checkMemories(db, rows, app.igdb, retained) : null;
       const out = [];
       for (const [i, { title, p, rating }] of read.entries()) {
         const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
@@ -359,7 +361,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: calendar period, month, season, launch interval or gift, gift_year?: Christmas before a later play year) | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: calendar period, month, season, launch interval or gift, gift_year?: Christmas before a later play year) | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember?, draft_revision? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

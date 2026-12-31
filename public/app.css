@@ -5574,3 +5574,12 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 .mem-pick-tools p,.mem-review-tools p { flex-basis:100%; font-size:.9375rem; margin:0; color:var(--muted); overflow-wrap:anywhere }
 .mem-pick-tools p:empty { display:none }
 .lr-receipts summary { color:var(--accent-ink); min-height:44px; cursor:pointer; padding-block:12px }
+
+.mem-draft { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin:0 0 14px; padding:10px 14px; border:1px solid var(--line); border-radius:16px; background:var(--shelf-tint); overflow-wrap:anywhere }
+.mem-draft>div { flex:1 1 12rem; min-width:0; display:grid; gap:3px }
+.mem-draft strong { color:var(--accent-ink); font-size:.9375rem }
+.mem-draft small { color:var(--muted); font-size:.875rem }
+.mem-draft .btn,.mem-draft summary { min-height:44px; height:auto; white-space:normal; max-width:100%; align-content:center }
+.mem-draft details { min-width:0; max-width:100% }
+.mem-draft details[open] { flex-basis:100% }
+.mem-draft summary { font-size:.875rem; cursor:pointer; color:var(--muted) }
