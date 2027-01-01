@@ -23,8 +23,10 @@ export function register(r, app, ctx) {
     const s = settings.public();
     return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()), display_defaults: settings.displayDefaults() };
   }, { summary: 'Get settings. display_defaults: what each setting of how things look starts as' });
+  // an address sent without its kind is a plain webhook's, whatever channel was saved before it
+  const withKind = (body) => (body?.webhook_url && !('webhook_kind' in body) && ['discord', 'fluxer'].includes(settings.all().webhook_kind) ? { ...body, webhook_kind: 'webhook' } : body);
   r.put('/api/v1/settings', (c) => {
-    const v = validateSettings(withoutShown(c.body, settings.all()) || {});
+    const v = validateSettings(withKind(withoutShown(c.body, settings.all())) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
@@ -59,7 +61,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
   r.post('/api/v1/notifications/test', async (c) => {
-    const v = validateSettings(Object.fromEntries(Object.entries(withoutShown(c.body, settings.all()) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    const v = validateSettings(Object.fromEntries(Object.entries(withKind(withoutShown(c.body, settings.all())) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const saved = settings.all();
     const s = { ...saved, ...v.values };
@@ -69,7 +71,7 @@ export function register(r, app, ctx) {
     if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
     try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
-  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise|discord|fluxer, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
