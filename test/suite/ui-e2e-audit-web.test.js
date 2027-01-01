@@ -463,7 +463,7 @@ describe('release audit, web: connecting an account', UI, () => {
   after(() => { globalThis.fetch = prevFetch; S?.close(); });
   const steamForm = async (page, key) => {
     await page.locator('#acc-add:visible, #acc-add2:visible').first().click();
-    await page.locator('.plat-pick button[data-p="steam"]').click();
+    await page.locator('.plat-pick [data-p="steam"]').click();
     await page.locator('#acc-f').waitFor();
     await page.locator('[name=cfg_api_key]').fill(key);
     await page.locator('[name=cfg_steam_id]').fill(STEAMID);
@@ -552,7 +552,7 @@ describe('release audit, web: On this iPhone', UI, () => {
       assert.equal(v, 'While the app is open');
       assert.doesNotMatch(await page.locator('#set-list').innerText(), /Daily at|4:00/);
       await page.goto(`${S.origin}/accounts?add=1`); await waitView(page);
-      await page.locator('.plat-pick button[data-p="steam"]').click();
+      await page.locator('.plat-pick [data-p="steam"]').click();
       await page.locator('#acc-f').waitFor();
       const form = await page.locator('#acc-f').innerText();
       assert.doesNotMatch(form, /\$5/);
