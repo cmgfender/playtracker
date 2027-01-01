@@ -22,8 +22,16 @@ const LONG = 255; // (the longest title it keeps)
 const parse = (sig) => { try { return JSON.parse(sig); } catch { return null; } };
 /** Time to add. (A bare number is hours when an entry is added, and minutes when one is changed.) */
 const spell = (minutes) => `${Math.floor(minutes / 60)}h ${minutes % 60}min`;
-/** Is that moment there this day here? (its midnight can be in another time zone) */
-const sameDay = (at, day) => !!at && !!day && Math.abs(Date.parse(at) - Date.parse(`${day}T12:00:00Z`)) <= 36 * 3600_000;
+// A date or a local midnight already says which calendar day it is. If the server
+// converted midnight to UTC, allow only the actual range of midnight offsets.
+// A wider tolerance mistakes a small edit in Floppy for our own last write.
+const sameDay = (at, day) => {
+  if (!day || typeof at !== 'string') return false;
+  if (/^\d{4}-\d\d-\d\d(?:T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:\d\d)?)?$/.test(at)) return at.slice(0,10) === day;
+  if (!/(?:Z|[+-]00:00)$/.test(at)) return false;
+  const offset = Date.parse(at) - Date.parse(`${day}T00:00:00Z`);
+  return offset >= -14 * 3600_000 && offset <= 12 * 3600_000 && offset % 900_000 === 0;
+};
 
 function client(config, fetch) {
   return async function ask(method, path, body, { also = [], headers = {} } = {}) {
