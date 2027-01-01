@@ -136,3 +136,36 @@ test('deleting or merging a game, undone: the day it was rated and its first for
   await t.post(`/changes/${merged.data.change.id}/undo`);
   assert.deepEqual(kept(), [[a.id], [a.id]]);
 });
+
+test('Undo keeps a later rating and its date together, even on the same clock tick', async (ctx) => {
+  const [a, b] = await make(2, 'Quick edits');
+  const read = () => t.db.prepare('SELECT rating, rated_at, updated_at FROM games LEFT JOIN rating_dates ON games.id = rating_dates.game_id WHERE games.id = ?').get(a.id);
+  const when = Date.now() + 100;
+  ctx.mock.method(Date, 'now', () => when);
+  const first = await bulk([a.id, b.id], { rating: 5 });
+  await t.patch('/games/' + a.id, { rating: 9 });
+  const latest = read();
+  assert.equal(latest.rated_at, when);
+  const undo = await t.post('/changes/' + first.data.change.id + '/undo');
+  assert.equal(undo.status, 200);
+  assert.deepEqual(read(), latest);
+  assert.equal(rows([b.id])[0].rating, null);
+  const redo = await t.post('/changes/' + undo.data.change.id + '/undo');
+  assert.equal(redo.status, 200);
+  assert.deepEqual(read(), latest);
+  assert.equal(rows([b.id])[0].rating, 5);
+});
+
+test('returning to the same score on another day still counts as a newer rating', async (ctx) => {
+  const [a] = await make(1, 'Rated again');
+  let when = Date.now() - DAY;
+  ctx.mock.method(Date, 'now', () => when);
+  const first = await bulk([a.id], { rating: 5 });
+  when += DAY;
+  await t.patch('/games/' + a.id, { rating: null });
+  await t.patch('/games/' + a.id, { rating: 5 });
+  const undo = await t.post('/changes/' + first.data.change.id + '/undo');
+  assert.equal(undo.status, 200);
+  assert.equal(rows([a.id])[0].rating, 5);
+  assert.equal(t.db.prepare('SELECT rated_at FROM rating_dates WHERE game_id = ?').get(a.id)?.rated_at, when);
+});

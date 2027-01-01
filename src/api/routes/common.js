@@ -240,7 +240,7 @@ export const GAME_LIST = gameListSQL();
  * (names of systems, what each copy says of its play) is read for the games on the page alone.
  * needs: the conditions and the order it is for. What they do not name is not worked out.
  */
-export function gameOrderSQL(source, needs) {
+export function gameOrderSQL(source, needs, { title = false } = {}) {
   const played = /\b(played_entry|is_played)\b/.test(needs);
   const recent = /\brecent_minutes\b/.test(needs);
   return `WITH ${source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : ''} agg AS (
@@ -254,7 +254,7 @@ export function gameOrderSQL(source, needs) {
   rec AS (${recent ? `
     SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ?
       ${source ? 'AND entry_id IN selected' : ''} GROUP BY game_id` : 'SELECT 0 game_id, 0 recent_minutes WHERE ? IS NULL'})
-  SELECT g.id, agg.minutes, ${played ? `${playedSQL(source)} is_played,` : ''} COALESCE(rec.recent_minutes, 0) recent_minutes
+  SELECT g.id, ${title ? 'g.title,' : ''} agg.minutes, ${played ? `${playedSQL(source)} is_played,` : ''} COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
 }
 
