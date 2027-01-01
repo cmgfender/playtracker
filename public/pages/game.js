@@ -1557,7 +1557,7 @@ function aboutCard(g) {
   }
   const separate=separateCatalogRelease(g);
   const people = [
-    m.developers.length && ['Developer', m.developers.slice(0, 2).map((n) => `<a class="link" href="${tagHref('developer', n)}" data-link>${esc(n)}</a>`).join(', ')],
+    m.developers.length && ['Developer', m.developers.map((n) => `<a class="link" href="${g.status === 'wishlist' ? tagHref('developer', n) : '/legend/developer/d-' + encodeURIComponent(n.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase())}" data-link>${esc(n)}</a>`).join(', ')],
     m.publishers.length && m.publishers.join() !== m.developers.join() && ['Publisher', m.publishers.slice(0, 2).map(esc).join(', ')],
     m.franchises.length && ['Series', m.franchises.slice(0, 2).map((n) => `<a class="link" href="${tagHref('franchise', n)}" data-link>${esc(n)}</a>`).join(', ')],
     // (IGDB's date is a calendar day at midnight UTC: shown as that day wherever you are)

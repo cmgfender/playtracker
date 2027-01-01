@@ -12,7 +12,7 @@ import { hiddenKinds } from '../../services/show.js';
 import { secretTrophies } from '../../services/secret-trophies.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail, franchisesToFind } from '../../services/franchises.js';
-import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
+import { legends, legend, developers, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
 import { costOverview, setSubscription, subscriptions } from '../../services/cost.js';
 import { inTurns } from '../../services/turns.js';
@@ -307,6 +307,10 @@ export function register(r, app, ctx) {
       + 'series: [...] (the top 8; series_total in all, the rest under GET /franchises), makers, generations (oldest first), trends, genres, platforms }, each a card: '
       + '{ kind: series|maker|generation|trend|genre|platform|era|career, id, name, tagline?, games, played, minutes (history included), from, to (the years you played it), top (its most played game), covers: [url], '
       + 'from_day?, to_day? (an era, a generation), note?, unlocks?, unlock_games?, weekly? (an era: achievements unlocked in it, the games they are in, and its hours a week), peak?: { from, to } (the years a trend was at its height) }',
+  });
+  r.get('/api/v1/legends/developers', () => developers(db), {
+    summary: 'Developers credited on games in your library, most played first', tag: 'stats',
+    returns: '{ items: [{ id, kind, name, games, played, minutes, from, to, top, covers }] } (use the id for /legends/developer/:id)',
   });
   r.get('/api/v1/legends/:kind/:id', (c) => {
     const l = legend(db, settings, c.params.kind, c.params.id);
