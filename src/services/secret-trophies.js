@@ -434,6 +434,10 @@ function timed(group, history, row, last, earn, close) {
   }
   const { earlier, prior, previous } = group;
   if (previous && previous.end <= a) {
+    if (previous.id !== id && previous.end === a && previous.minutes + minutes === 60 &&
+        b - previous.start === 3600000 && clock(previous.start) % 60 === 0 && clock(b) % 60 === 0) {
+      earn('stationBreak',day,[previous.id,id],`You split the hour starting at ${clockText(clock(previous.start))} into ${previous.minutes} and ${minutes} minutes.`);
+    }
     if (previous.id !== id && a - previous.end <= 300000) {
       earn('relay', day, [previous.id,id], 'You switched games within five minutes.');
     }
@@ -441,9 +445,17 @@ function timed(group, history, row, last, earn, close) {
       earn('twice', day, [id], `${previous.minutes} minutes, then ${minutes}.`);
     }
     if (prior && prior.end <= previous.start) {
+      if (prior.id !== previous.id && prior.id !== id && previous.id !== id &&
+          /^g/i.test(row.title) && /^r/i.test(prior.title) && /^p/i.test(previous.title)) {
+        earn('partySpell',day,[prior.id,previous.id,id],'The first letters of three games in a row spelled RPG.');
+      }
       if (earlier && earlier.end <= prior.start) {
         const four = [earlier.id, prior.id, previous.id, id];
         const different = new Set(four).size;
+        if (different === 2 && earlier.id === id && prior.id === previous.id &&
+            earlier.minutes === minutes && prior.minutes === previous.minutes && minutes !== previous.minutes) {
+          earn('sideB',day,[id,previous.id],`Two games, then the same two in reverse. Even the minutes matched: ${minutes}, ${previous.minutes}, ${previous.minutes}, ${minutes}.`);
+        }
         if (different === 4) earn('chairs', day, four, 'Four sessions in a row, each in a different game.');
         if (different === 2 && earlier.id === previous.id && prior.id === id) earn('rally', day, [previous.id,id], 'You went back and forth between these two games.');
       }
@@ -459,7 +471,7 @@ function timed(group, history, row, last, earn, close) {
   }
   group.earlier = prior;
   group.prior = previous;
-  group.previous = {id, start:a, end:b, minutes};
+  group.previous = {id, title:row.title, start:a, end:b, minutes};
 }
 
 // Completion dates can stand on their own. Never fill a missing start or
