@@ -487,9 +487,14 @@ function watchSession() {
     const started=visit;
     checking=started;
     try {
-      const current = (await householdStatus()).household;
+      const status=await householdStatus();
       if (started!==visit || document.hidden || leaving || changing) return;
-      if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
+      const current=status.household;
+      // Ownership can change on another screen while the device stays the
+      // same. Rebuild the page before showing controls from the old role.
+      if (!status.authenticated || !current?.me?.id || current.unavailable ||
+          current.device!==family.device || current.me.id!==family.me.id ||
+          current.me.role!==family.me.role) return leaveHousehold('/',false);
       if (current.shared && away>=60000) return closeScreen('lock');
       family=current;
       away=0;

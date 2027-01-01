@@ -66,3 +66,35 @@ test('a confirmed unlock followed by a signed-out reload explains the missing se
   assert.match(reload.card.textContent || '',/cookies/i);
   assert.equal(reload.history.state,null);
 });
+
+for (const [label,change] of [
+  ['the owner transferred the household',st=>{st.household.me.role='Member';}],
+  ['the reply no longer confirms the member',st=>{st.household.me=null;}],
+  ['the reply names a different member',st=>{st.household.me.id='new';}],
+  ['the status reports a signed-out session',st=>{st.authenticated=false;}],
+]) test('on return, retire the old household screen when '+label,async t=>{
+  const p=await page(t,encodeURIComponent(label));
+  p.active.household.me.role='Owner';
+  p.startHousehold(structuredClone(p.active));
+  change(p.active);
+  await p.away(2000);
+  assert.equal(p.reloads(),1);
+  assert.deepEqual(p.calls,['status']);
+  assert.equal(document.body.style.visibility,'hidden');
+});
+
+test('a late status reply from the previous visit cannot restore a covered screen',async t=>{
+  const p=await page(t,'overlap');
+  p.startHousehold(structuredClone(p.active));
+  const reads=[];
+  globalThis.fetch=async()=>new Promise(resolve=>reads.push(st=>resolve(Response.json(st,{headers:{'X-Vestigo-Household':'1'}}))));
+  await p.away(1000);
+  await p.away(1000);
+  assert.equal(reads.length,2);
+  reads[0](p.active);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(document.body.style.visibility,'hidden');
+  reads[1](p.locked);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.reloads(),1);
+});
