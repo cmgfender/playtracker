@@ -33,10 +33,10 @@ export function yearOptions(hi, lo, guess) {
   return out.join('');
 }
 
-export function periodPicker({ hi, lo, guess, until = null, label = 'Mostly played in' }) {
+export function periodPicker({ hi, lo, guess, until = null, label = 'Mostly played in', extra = [] }) {
   return `<span class="small">${label}</span>
     <select class="input sm" name="y" style="width:auto" aria-label="Year">${yearOptions(hi, lo, guess)}</select>
-    <select class="input sm" name="p" style="width:auto" aria-label="Period">${PERIODS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+    <select class="input sm" name="p" style="width:auto" aria-label="Period">${[...PERIODS,...extra].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     <label class="small row" style="gap:4px"><input type="checkbox" name="span" ${until ? 'checked' : ''}> until</label>
     <select class="input sm${until ? '' : ' hide'}" name="y2" style="width:auto" aria-label="Until year">${yearOptions(hi, lo, until ?? guess)}</select>`;
 }

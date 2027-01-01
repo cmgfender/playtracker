@@ -752,7 +752,9 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   // for this copy, never measured sessions, user edits or synced account play.
   if (!entry.account_id && entry.ext_id?.startsWith('import:') && !manual && ev.mode !== 'undated') {
     const launch = knownLaunch(entry);
-    const floor = launch?.length === 10 ? localDay(launch) : null;
+    // With only a release year we know the previous year is impossible, but
+    // cannot choose a particular day within the release year.
+    const floor = launch?.length === 4 ? localDay(launch + '-01-01') : launch?.length === 10 ? localDay(launch) : null;
     const end = Math.min(ev.trackingStart, ev.lastPlayedAt || Infinity);
     if ((floor && end < floor) || (ev.firstPlayedAt && startOfDay(ev.firstPlayedAt) > end)) {
       ev.mode = 'conflicting';

@@ -55,3 +55,35 @@ export function validPart(part,year,release,now=Date.now()) {
   const bounds=periodBounds(part,year,release);
   return !!bounds && bounds.start<=bounds.end && bounds.start<=now;
 }
+
+// Date old games deals in existing minutes. Keep the inclusive calendar days
+// visible to the player and never turn an invalid range into a single session.
+export const REVIEW_PARTS = ['mar-may','jun-aug','sep-nov','dec-feb','jan-feb','christmas','holidays','gift-1','gift-3','gift-6'];
+export function reviewPeriod({year, until=year, part='year', release, limit=Date.now()}) {
+  if (!Number.isInteger(year) || year < 1970 || !Number.isInteger(until) || until < year) return {error:'Choose an end year at or after the start year.'};
+  const launch = release && new Date((release.length === 4 ? release+'-01-01' : release)+'T00:00:00').getTime();
+  let start, end;
+  if (REVIEW_PARTS.includes(part) || launchPart(part)) {
+    if (until !== year) return {error:'For several years, choose a year, quarter or month instead.'};
+    if (launchPart(part) && (release?.length !== 10 || Number(release.slice(0,4)) !== year)) return {error:'Choose the release year to start at launch.'};
+    const dates = periodBounds(part,year,launchPart(part) ? release : null);
+    if (!dates) return {error:'Choose a different period.'};
+    ({start,end} = dates);
+    if (part.startsWith('gift-') && start < launch) return {error:'This game came out after that Christmas.'};
+  } else {
+    const quarter = /^q[1-4]$/.test(part);
+    const month = /^m([0-9]|1[01])$/.test(part);
+    if (!month && !quarter && part !== 'year') return {error:'Choose a period.'};
+    const first = quarter ? (Number(part[1])-1)*3 : month ? Number(part.slice(1)) : 0;
+    start = new Date(year,first,1).getTime();
+    end = new Date(until,first+(quarter ? 3 : month ? 1 : 12),1).getTime()-1;
+  }
+  if (launch && end < launch) return {error:'This game had not been released yet. Choose a later period.'};
+  start = Math.max(start, launch ?? -Infinity);
+  end = Math.min(end, limit, Date.now());
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return {error:'Choose a period before tracking began and no later than today.'};
+  // Use daytime timestamps as the old picker does, including for the final day.
+  const noon = new Date(start).setHours(12,0,0,0);
+  const evening = new Date(end).setHours(20,0,0,0);
+  return {start:noon <= end ? noon : start, end:Math.min(evening,end)};
+}
