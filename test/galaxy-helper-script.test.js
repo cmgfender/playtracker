@@ -23,6 +23,7 @@ test('set up with one line, follows along by itself, and is gone when the PC is 
   const storage = windows ? path.join(process.env.ProgramData, 'GOG.com', 'Galaxy', 'storage') : dir;
   fs.mkdirSync(storage, { recursive: true });
   const file = path.join(storage, 'galaxy-2.0.db');
+  if (windows) for (const end of ['', '-wal', '-shm']) fs.rmSync(file + end, { force: true }); // (the run before this one in CI)
   const galaxy = new DatabaseSync(file);
   galaxy.exec(`PRAGMA journal_mode = WAL;
     CREATE TABLE GameTimes(userId INT64 NOT NULL, releaseKey TEXT NOT NULL, minutesInGame INTEGER NOT NULL, UNIQUE(userId, releaseKey));
