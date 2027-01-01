@@ -1,7 +1,8 @@
 import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
 import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, rerender } from '../app.js';
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
-import { periodPicker, periodChange, periodStart, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
+import { MEMORY_PARTS, REVIEW_PARTS, reviewPeriod } from '../memory-periods.js';
+import { periodPicker, periodChange, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
 import { cssColor } from '../older.js';
 
@@ -16,26 +17,49 @@ export async function historyPage(view, stale) {
   const m = rev.meter;
   const all = Object.values(m).reduce((a, x) => a + x, 0);
   const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', cssColor('color-mix(in srgb, var(--good) 45%, var(--panel))'), 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
-  // years from the oldest evidence (release, first unlock, first played...) to tracking start;
-  // with none, 25 years back (and never later than 1970: an old console's games go back that far)
+  // An unlock suggests a year. It cannot rule out earlier play.
+  const review = new Map();
   const years = (it) => {
     const hi = new Date(Math.min(Date.now(), it.evidence.tracking_start || Date.now())).getFullYear();
-    const marks = (it.marks || []).filter((x) => x.key !== 'tracking' && x.key !== 'first_tracked').map((x) => new Date(x.at).getFullYear());
-    const lo = Math.max(1970, Math.min(hi, marks.length ? Math.min(...marks) : hi - 25));
+    const lo = Math.max(1970, Number(it.evidence.copy_launch?.slice(0,4)) || 1970);
     const at = (k) => it.marks?.find((x) => x.key === k)?.at;
     const hint = it.window ? (it.window[0] + it.window[1]) / 2 : at('first_unlock') ?? at('first_played') ?? at('last_played');
-    return { hi, lo, guess: hint ? Math.min(hi, Math.max(lo, new Date(hint).getFullYear())) : hi };
+    return { hi, lo, guess: hint ? Math.min(hi, Math.max(lo, new Date(hint).getFullYear())) : null };
   };
   // the likely years as chips (one tap answers: the whole year, spread evenly); the rest under "More choices"
   const chipYears = (it) => {
     const y = years(it);
+    if (y.guess == null) return [];
     const fromWin = it.window ? [new Date(it.window[0]).getFullYear(), new Date(it.window[1]).getFullYear()] : null;
     let list = fromWin && fromWin[1] - fromWin[0] <= 2 ? Array.from({ length: fromWin[1] - fromWin[0] + 1 }, (_, i) => fromWin[0] + i) : [y.guess - 1, y.guess, y.guess + 1];
     list = list.filter((v) => v >= y.lo && v <= y.hi);
-    return list.length ? list : [y.guess];
+    return list.filter(year => !range(it,year).error);
+  };
+  const range = (it,year,part='year',until=year) => reviewPeriod({
+    year,part,until,release:it.evidence.copy_launch,limit:it.evidence.tracking_start || Date.now(),
+  });
+  const shortDay = time => fmtDate(time,{year:'numeric',month:'short',day:'numeric'});
+  const preview = el => {
+    const it = review.get(el.dataset.entry);
+    const field = name => el.querySelector('[name='+name+']');
+    const year = Number(field('y').value);
+    const part = field('p').value;
+    const span = field('span');
+    const fixed = REVIEW_PARTS.includes(part) || part.startsWith('launch-');
+    span.disabled = fixed;
+    span.closest('label').hidden = fixed;
+    field('y2').classList.toggle('hide', fixed || !span.checked);
+    const result = year ? range(it,year,part,!fixed && span.checked ? Number(field('y2').value) : year)
+      : {error:'Choose a year to see the dates. If you’re unsure, you can leave the hours undated.'};
+    el.querySelector('[data-preview]').textContent = result.error ||
+      `${shortDay(result.start)} – ${shortDay(result.end)} · Spread ${fmtMin(it.minutes)} across this period. Your total stays the same.`;
+    el.querySelector('[data-answer]').disabled = !!result.error;
+    return result;
   };
   const row = (it) => {
+    review.set(String(it.entry_id),it);
     const ev = evidenceLine(it);
+    const chips = chipYears(it);
     return `<div class="item hist-row" data-entry="${it.entry_id}" data-copy="${esc(it.copy_version || '')}" data-period style="align-items:flex-start;padding:14px 4px">
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
@@ -45,11 +69,12 @@ export async function historyPage(view, stale) {
           : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
         ${ev ? `<div class="tiny muted">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
-        <div class="row wrap hist-q" style="gap:6px"><span class="small">Mostly played in</span>${chipYears(it).map((y) => `<button type="button" class="chip" data-year="${y}">${y}</button>`).join('')}
+        <div class="row wrap hist-q" style="gap:6px">${chips.length ? '<span class="small">Mostly played in</span>' : '<span class="small">Do you remember when?</span>'}${chips.map((y) => `<button type="button" class="chip" data-year="${y}">${y}</button>`).join('')}
           <span class="grow"></span>${it.window && !it.enrich_pending ? `<button class="btn sm" data-confirm>${icon('check')}The guess is right</button>` : ''}
-          <button type="button" class="btn sm ghost" data-more aria-expanded="false">More choices</button>
+          <button type="button" class="btn sm ghost" data-more aria-expanded="false">${chips.length ? 'More choices' : 'Choose dates'}</button>
           <button type="button" class="btn sm ghost" data-skip>Not now</button></div>
-        <div class="row wrap hist-more" style="gap:6px" hidden>${periodPicker(years(it))}
+        <div class="row wrap hist-more" style="gap:6px" hidden>
+          <output data-preview class="small" aria-live="polite" style="width:100%"></output>
           <button class="btn sm primary" data-answer>${icon('check')}Use this</button>
           <button class="btn sm ghost" data-exact>${icon('edit')}Exact dates…</button>
           <button class="btn sm ghost" data-undated>Leave out of charts</button></div>
@@ -202,7 +227,16 @@ export async function historyPage(view, stale) {
   const invalidateSteam = () => { ++revision; view.querySelector('#lic-res').textContent = ''; };
   view.querySelector('#lic-text')?.addEventListener('input',invalidateSteam);
   view.querySelector('#lic-acc')?.addEventListener('change',invalidateSteam);
-  view.addEventListener('change', periodChange);
+  view.addEventListener('change', e => {
+    periodChange(e);
+    const el = e.target.closest('.hist-row');
+    if (!el || !e.target.closest('.hist-more')) return;
+    const field = name => el.querySelector('[name='+name+']');
+    if ((e.target.name === 'span' && e.target.checked && Number(field('y2').value) < Number(field('y').value)) ||
+        (e.target.name === 'y' && !field('span').checked)) field('y2').value = field('y').value;
+    if (e.target.name === 'p' && e.target.value.startsWith('launch-')) field('y').value = review.get(el.dataset.entry).evidence.copy_launch.slice(0,4);
+    preview(el);
+  });
   view.addEventListener('click', async (e) => {
     const ck = e.target.closest('.hist-check');
     if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { expectedCopy:ck.dataset.copy, onDone: rerender });
@@ -216,11 +250,27 @@ export async function historyPage(view, stale) {
     }
     const el = e.target.closest('.hist-row');
     const more = e.target.closest('[data-more]');
-    if (el && more) { const box = el.querySelector('.hist-more'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); return undefined; }
+    if (el && more) {
+      const box = el.querySelector('.hist-more');
+      if (!box.querySelector('[name=y]')) {
+        const it = review.get(el.dataset.entry);
+        const launch = it.evidence.copy_launch;
+        const parts = launch?.length === 10 ? ['launch-1','launch-3','launch-6',...REVIEW_PARTS] : REVIEW_PARTS;
+        const extra = parts.map(key => [key, MEMORY_PARTS[key][2]]);
+        box.insertAdjacentHTML('afterbegin', periodPicker({...years(it),extra}));
+        box.querySelector('[name=p]').style.maxWidth = '100%';
+        if (launch) box.insertAdjacentHTML('afterbegin', `<span class="tiny muted" style="width:100%">Released ${esc(launch.length === 4 ? launch : shortDay(new Date(launch+'T12:00:00').getTime()))}</span>`);
+      }
+      box.hidden = !box.hidden;
+      if (!box.hidden) preview(el);
+      more.setAttribute('aria-expanded', String(!box.hidden));
+      return undefined;
+    }
     const chip = e.target.closest('[data-year]');
     if (el && chip) {
       const y = Number(chip.dataset.year);
-      const start = periodStart(y); const end = Math.min(Date.now(), new Date(y, 11, 31, 20).getTime());
+      const {start,end,error} = range(review.get(el.dataset.entry),y);
+      if (error) return toast(error);
       try {
         const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Dated to ${y}`, r);
@@ -239,7 +289,8 @@ export async function historyPage(view, stale) {
     }
     if (el && e.target.closest('[data-answer]')) {
       // a period: spread evenly over it (coarse), not front-loaded on its first day
-      const [start, end] = readPeriod(el);
+      const {start,end,error} = preview(el);
+      if (error) return;
       try {
         const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`, r);

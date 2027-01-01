@@ -4,7 +4,7 @@ import { copyVersion } from './copy-review.js';
 // the library, first and last played, the first and last achievement, the first tracked session),
 // the unlocks by month, the other platforms' history of the same game - and where a window
 // (yours, or one you are about to set) disagrees with that evidence.
-import { copyRelease, originalPlay } from './release-evidence.js';
+import { copyRelease, originalPlay, knownLaunch, localDay } from './release-evidence.js';
 import { realTime, looksCoarse, keptStretches } from './inference.js';
 import { isAssumed } from './assumed.js';
 import { BRAND } from '../brand.js';
@@ -44,7 +44,13 @@ export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
  * played before that (an unlock, a first or last played date: early access), or the whole period
  * is before it (then it stays, and is pointed out).
  */
-export function periodStart(db, entry, h, start, end) {
+export function periodStart(db, entry, h, start, end, launch = null) {
+  // For a manually identified copy, a coarse answer can include its launch.
+  // A period entirely before launch must still fail the route's date check.
+  if (launch && start) {
+    const floor = localDay(launch.length === 4 ? launch + '-01-01' : launch);
+    return start < floor && end >= floor ? floor : start;
+  }
   const rel = releaseOf(db, entry, h)?.from;
   if (!rel || !start || start >= rel || (end && end <= rel)) return start;
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
@@ -112,6 +118,10 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
   const stretches = keptStretches(h);
   const ctx = {
     entry_id: e.id, copy_version: copyVersion(e), game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
+    // Network accounts may include early access. Their unlocks and library dates
+    // are clues, not a lower bound for when the player could have started.
+    copy_launch: e.account_id == null ? knownLaunch(e) : null,
+    history_until: Math.min(ts,h.dated_from || ts),
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
     manual: manual ? { start: stretches[0]?.[0] || manual.start || null, end: stretches.at(-1)?.[1] || manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: stretches.length ? stretches : null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
