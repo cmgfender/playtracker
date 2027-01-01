@@ -54,9 +54,12 @@ const broken = (page, within) => page.evaluate((sel) => {
 describe('Dates, times and counts on a phone', { skip: skipReason || false }, () => {
   test('stay whole on every page that lists them', async () => {
     const id = S.app.db.prepare("SELECT id FROM games WHERE title = 'Hades'").get().id;
+    // Measure a populated year card even before the first play in January.
+    const [year] = await S.ok('/stats/years?played=true');
+    assert.ok(year);
     for (const width of [375, 390]) {
       for (const [path, within] of [['/milestones', '.tc-cap, .tc-rec'], [`/game/${id}`, '.verdict, .ins-lead, .src-line, .ach-line, .when-c'], ['/sessions', '.ach-line, .when-c'],
-        ['/librarian/dates', '.hist-row, .dc-item'], ['/librarian/checkup/check/start-dates', '.small.muted'], [`/librarian/checkup/game/${id}`, '.tidy-facts b, .small.muted'], [`/game/${id}`, '#g-story p, #g-patterns li'], [`/wrapped/${new Date().getFullYear()}`, '.wcard.g1'], ['/settings', '.set-val']]) {
+        ['/librarian/dates', '.hist-row, .dc-item'], ['/librarian/checkup/check/start-dates', '.small.muted'], [`/librarian/checkup/game/${id}`, '.tidy-facts b, .small.muted'], [`/game/${id}`, '#g-story p, #g-patterns li'], [`/wrapped/${year}`, '.wcard.g1'], ['/settings', '.set-val']]) {
         const { page, close } = await phone(path, width);
         try {
           assert.ok(await page.locator(within).count(), `${path}: something to look at`);

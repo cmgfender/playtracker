@@ -12,3 +12,11 @@ Checked against 97de4df with disposable SQLite libraries on Node 26.15.1. No pro
 All six new cases failed on the base revision. The combined local run passed 969 tests, with no skips. It included account and household changes, sync and outage recovery, Xbox history, transfers, Library, search, corrections, Undo, play logging, glance and showcase. HTTP tests used in-memory connections with the real request handlers.
 
 The direct API benchmark exercised 63 routes or parameter combinations on 1,697 games with 81,452 achievements and 5,000 games with 237,931 achievements. All four reads per case returned 200. The smaller set also passed with JIT disabled. Approximate JSON size for recent games at 5,000 titles was 1,890 KB against 222 KB for titles and IDs. These are local observations, not network or device timings.
+
+## Follow-up
+
+A sweep of 208 edit sequences found seven more cases. Two different scores given on one clock tick used to leave no change in the date table. After changing the score again on another day and coming back to it, Undo could restore the original score while leaving the new date. The journal now retains the paired timestamp when the score changes. For older journal rows that lack the timestamp, a rating recorded after the edit is protected.
+
+The same 208 sequences passed after the change. Both new regressions, including one with an older saved change, preserve a second batch member's Undo and Redo. All 13 bulk tests passed.
+
+The first browser run also caught three New Year's assumptions. Before the first play, Insights compares the last two completed years. The current year has no share card or dated game cards yet. Verify the two years and partial-year label against the played years. Exercise sharing and phone widths on a populated review. Checked demo data at six points from December 31 through February 2, including both sides of the first January sync. Browser checks run in the PR.

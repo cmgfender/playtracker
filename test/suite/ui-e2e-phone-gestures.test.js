@@ -128,7 +128,9 @@ describe('touches in the iPhone app', UI, () => {
   });
 
   test('sharing hands the app a whole picture; an older app still makes its own', async () => {
-    const year = new Date().getFullYear();
+    // A new year without play has no share card yet.
+    const [year] = await S.ok('/stats/years?played=true');
+    assert.ok(year);
     for (const now of [true, false]) {
       const { page, close } = await inApp(`/wrapped/${year}`, { now });
       try {

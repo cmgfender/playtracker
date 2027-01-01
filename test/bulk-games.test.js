@@ -169,3 +169,26 @@ test('returning to the same score on another day still counts as a newer rating'
   assert.equal(rows([a.id])[0].rating, 5);
   assert.equal(t.db.prepare('SELECT rated_at FROM rating_dates WHERE game_id = ?').get(a.id)?.rated_at, when);
 });
+
+for (const legacy of [false, true]) test('two ratings in one tick keep a later return to that score' + (legacy ? ' with an older journal' : ''), async (ctx) => {
+  const [a, b] = await make(2, 'Quick rerating');
+  let when = Date.now() - DAY;
+  ctx.mock.method(Date, 'now', () => when);
+  const ids = [a.id, b.id];
+  const read = () => ids.map(id => Object.values(t.db.prepare('SELECT rating, rated_at FROM games LEFT JOIN rating_dates ON games.id = rating_dates.game_id WHERE games.id = ?').get(id)));
+  await bulk(ids, { rating: 0 });
+  const batch = await bulk(ids, { rating: 5 });
+  const id = batch.data.change.id;
+  // Previous versions left the date out when only the score changed.
+  if (legacy) t.db.prepare("UPDATE changes SET data = json_remove(data, '$.rating_dates') WHERE id = ?").run(id);
+  const original = when;
+  when += DAY;
+  await t.patch('/games/' + a.id, { rating: 9 });
+  await t.patch('/games/' + a.id, { rating: 5 });
+  const undo = await t.post('/changes/' + id + '/undo');
+  assert.equal(undo.status, 200);
+  assert.deepEqual(read(), [[5, when], [0, original]]);
+  const redo = await t.post('/changes/' + undo.data.change.id + '/undo');
+  assert.equal(redo.status, 200);
+  assert.deepEqual(read(), [[5, when], [5, original]]);
+});
