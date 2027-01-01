@@ -10,6 +10,8 @@ January 1, 2027 · synthetic libraries · Node 26.15.1
 | Unknown last play | A sync timestamp can bound earlier history. It cannot establish when a person last played. Verify the saved evidence as well as the total. |
 | Repeats and edits | Keep an unchanged complete total as a valid starting point. Preserve moved sessions, ignore unsupported day revisions and count the next new session once. |
 
-All 17 late-report cases passed separately under America/New_York, Pacific/Auckland and UTC. The wider local check passed 119 tests across Nintendo reports, provider readings, integration and sync behavior with zero skips. The tests used in-memory SQLite libraries and simulated HTTP responses. No real service was contacted.
+A second pass found a threshold case. A 10-minute evening and a 13-minute evening were treated as one 23-minute sitting, because short reports did not enter the multi-day estimation path. If the reported daily increases account for the whole difference and the last-played time agrees, preserve the split even on a short read. A six-minute increase before midnight and a 13-minute increase after midnight must also stay on their own dates.
+
+All 24 late-report cases passed separately under America/New_York, Pacific/Auckland and UTC. The wider local check passed 126 tests across Nintendo reports, provider readings, integration and sync behavior with zero skips. The tests used in-memory SQLite libraries and simulated HTTP responses. No real service was contacted. A separate local run with #798 passed 600 generated two-console libraries in each of the three time zones. The original 288-library reproduction also passed in all three zones.
 
 Run the focused cases with `node --test test/nintendo-late-upload.test.js`. The change applies on future reads. It does not rewrite sessions already saved by older releases.

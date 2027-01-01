@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parsePlayHistory } from '../src/providers/nintendo.js';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
@@ -180,4 +181,47 @@ test('a recovered Switch total does not invent a last play stamp from the first 
   assert.equal(e.last_played_at,null);
   assert.equal(JSON.parse(e.hist).last_played_at ?? null,null);
   assert.equal(lib.plays().length,0);
+});
+
+for (const [a,b] of [[10,13],[4,4],[12,17],[20,10],[5,60]]) test('two short Switch evenings keep their own dates ('+a+' + '+b+')',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(9,4),[game(300,at(8,21))]);
+  const total=game(300+a+b,at(11,21),{10:a,11:b});
+  lib.read(at(15,4),[total]);
+  lib.read(at(16,4),[total]);
+  assert.deepEqual([10,11].map(lib.day),[a,b]);
+  assert.equal(lib.plays().reduce((s,p)=>s+p.minutes,0),a+b);
+  assert.equal(lib.plays().find(p=>p.ended_at)?.ended_at,at(11,21));
+});
+
+test('a short Switch report spanning midnight respects the previous subtotal',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(10,21),[game(300,at(10,20),{10:40})]);
+  lib.read(at(11,6),[game(319,at(11,1),{10:46,11:13})]);
+  assert.deepEqual([10,11].map(lib.day),[6,13]);
+});
+
+test('both Switch generations catch up with two short evenings and five old hours', t => {
+  const lib = library('nintendo');
+  t.after(() => lib.db.close());
+  const row = (platform, totalPlayedMinutes) => ({ titleId: 'A1', titleName: 'Example', platform, totalPlayedMinutes });
+  const days = [
+    { playedDate: '2026-05-10', dailyPlayHistories: [row('HAC', 10)] },
+    { playedDate: '2026-05-11', dailyPlayHistories: [row('BEE', 13)] },
+  ];
+  const sync = (day, x, y, listed) => {
+    const now = at(day, 4);
+    const playHistories = [row('HAC', x), row('BEE', y)];
+    if (listed) playHistories[1].lastPlayedAt = new Date(at(11, 21)).toISOString();
+    lib.read(now, parsePlayHistory({ playHistories, recentPlayHistories: listed ? days : [] }, now));
+  };
+  sync(9, 30, null, false);
+  sync(13, 30, null, true);
+  sync(14, 30, null, true);
+  sync(15, 40, 283, true);
+  sync(16, 40, 283, true);
+  const e = lib.db.prepare('SELECT playtime_min, baseline_min FROM entries').get();
+  assert.deepEqual([e.playtime_min, e.baseline_min, lib.day(10), lib.day(11)], [323, 300, 10, 13]);
 });

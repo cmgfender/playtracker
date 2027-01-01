@@ -17,7 +17,7 @@ export function listedDays(it) {
 }
 
 /**
- * The part of `delta` new minutes that was played before the last read `ws`, as sittings for play():
+ * Exact multi-day totals and the part of `delta` played before the last read `ws`, as sittings for play():
  * what each day's figure grew by since the list of the read before (`before`). Empty when the two lists
  * do not account for it. The days are the player's own calendar, compared only with each other, so a
  * server on another clock moves nothing.
@@ -34,15 +34,23 @@ export function lateDays({ entry, it, delta, ws, before, long }) {
     if (minutes > had) grown.push({ start, end: addDays(start, 1), minutes: minutes - had });
   }
   grown.sort((a, b) => a.start - b.start);
-  if (!grown.length || grown.reduce((sum, d) => sum + d.minutes, 0) > delta) return [];
+  const total = grown.reduce((sum, d) => sum + d.minutes, 0);
+  if (!grown.length || total > delta) return [];
   const last = grown.at(-1);
   const lp = it.lastPlayedAt;
+  // Even a few minutes can belong to several days. When every minute is
+  // accounted for and the last timestamp agrees, don't let the ordinary
+  // one-sitting estimate put a short report entirely on its last day.
+  const exact = grown.length > 1 && total === delta && lp < last.end &&
+    lp >= last.start + last.minutes * MIN && grown.every(d => d.minutes * MIN <= d.end - d.start);
   const today = startOfDay(ws);
   const out = [];
   for (const d of grown) {
     // the last of them is the day of the last play: late only when that play was over by the last read
-    if (d === last && lp ? lp >= ws : d.start >= today) continue;
-    const sitting = { minutes: d.minutes, windowStart: d.start, windowEnd: Math.min(d.end, ws), confidence: 'window' };
+    if (!exact && (d === last && lp ? lp >= ws : d.start >= today)) continue;
+    const end = Math.min(d.end, exact ? lp : ws);
+    const start = exact && ws > d.start && ws + d.minutes * MIN <= end ? ws : d.start;
+    const sitting = { minutes: d.minutes, windowStart: start, windowEnd: end, confidence: 'window' };
     if (d === last && lp > d.start - ZONE && lp < d.end + ZONE) {
       // one ordinary sitting ended at the last play; more than that is that day's
       if (d.minutes <= long) Object.assign(sitting, { windowStart: lp - d.minutes * MIN, windowEnd: lp, started: lp - d.minutes * MIN, ended: lp, confidence: 'pinned' });
