@@ -20,6 +20,8 @@ describe('GOG and Epic from a PC', { skip: skipReason || false }, () => {
       ({ page } = await openPage(browser, t.origin, { viewport }));
       await page.goto(`${t.origin}/accounts`); await waitView(page);
       await page.click('#acc-add2'); await modalReady(page);
+      const needs = await page.$$eval('.plat-pick [data-p]', (all) => all.map((b) => b.textContent));
+      assert.ok(needs.some((x) => x.includes('Needs: GOG Galaxy')) && needs.some((x) => x.includes('Needs: Windows')) && !needs.some((x) => /Needs: (?:A|An|Your) /.test(x)), 'a name keeps its capital');
       await page.click('.plat-pick [data-p="gog"]'); await modalReady(page);
       await shot(`gog-connect-${name}`);
       assert.deepEqual(await labelViolations(page), []);

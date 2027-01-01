@@ -123,7 +123,7 @@ export const FOR = {
 };
 export function pickGroups(list, linked = []) {
   const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };
-  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
+  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.replace(/^(?:An?|Your|The)\b/, (w) => w.toLowerCase()) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
   const stores = list.filter((p) => p.group === 'store');
   const own = list.filter((p) => p.group === 'server');
   const numbers = list.filter((p) => p.group === 'stats');
