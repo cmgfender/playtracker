@@ -26,6 +26,8 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/** Words as a search box compares them: no capitals, accents, spaces or marks, so "assassins" finds Assassin’s Creed. */
+export const searchText = (v) => String(v ?? '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu, '');
 
 export function fmtMin(m, { short = false, precise = false } = {}) {
   m = Math.round(Number(m) || 0);

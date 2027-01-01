@@ -1,4 +1,4 @@
-import { modal, toast, esc, fmtDate, fmtTime, icon, api, fail, cover, rerender, navigate } from '../app.js';
+import { modal, toast, esc, searchText, fmtDate, fmtTime, icon, api, fail, cover, rerender, navigate } from '../app.js';
 import { changeToast, effectHtml, reverseChange, checkReversal, offersRedo, uncertainSave, verifyFixes } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
 import { emptyState } from './shared.js';
@@ -117,7 +117,7 @@ export async function fixesPage(view, stale) {
   }
   input.oninput = paint;
   function paint() {
-    const query = input.value.trim().toLowerCase();
+    const query = searchText(input.value);
     if (stale()) return;
     let lastDay = '';
     const kinds = KINDS.find(([key]) => key === kind.value)?.[2];
@@ -127,7 +127,7 @@ export async function fixesPage(view, stale) {
       const item=r.items[i];
       original.set(item.id,item.kind==='undo' ? original.get(item.reverts) : item.kind);
     }
-    const rows = r.items.filter(x => !kinds || kinds.includes(original.get(x.id))).filter(matches).filter(x => !repairsOnly || x.repair).filter(x => [x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ').toLowerCase().includes(query)).map((x) => {
+    const rows = r.items.filter(x => !kinds || kinds.includes(original.get(x.id))).filter(matches).filter(x => !repairsOnly || x.repair).filter(x => searchText([x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ')).includes(query)).map((x) => {
       const day = dayLabel(x.at);
       const head = day !== lastDay ? `<div class="day-h">${day}</div>` : '';
       lastDay = day;

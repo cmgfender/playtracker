@@ -342,7 +342,7 @@ describe('Vestigo web UI: legends and series', UI, () => {
   });
 
   test('Back returns to the list as you left it; a search needs no accents; a name with no spaces stays on the page', async () => {
-    for (const t of ['Pokémon Red', 'Final Fantasy VII', 'Doom', 'Portal 2', 'Hades', 'Diablo III', 'Tekken 7', 'Gears of War', 'Fallout 4', 'Far Cry 3']) await S.ok('/games', { method: 'POST', body: { title: t } });
+    for (const t of ['Pokémon Red', 'Final Fantasy VII', 'Doom', 'Portal 2', 'Hades', 'Diablo III', 'Tekken 7', 'Gears of War', 'Fallout 4', 'Far Cry 3', 'Assassin’s Creed II']) await S.ok('/games', { method: 'POST', body: { title: t } });
     const long = (await S.ok('/games', { method: 'POST', body: { title: `Halo Wars ${'W'.repeat(90)}` } })).id;
     // (the first of it played is named at the top of its page)
     await S.ok('/sessions', { method: 'POST', body: { game_id: long, minutes: 30, ended_at: ago(400) } });
@@ -353,6 +353,8 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await waitView(page);
       await page.locator('#fr-q').fill('pokemon');
       assert.deepEqual(await page.locator('.sl-card .ttl').allInnerTexts(), ['Pokémon']);
+      await page.locator('#fr-q').fill('assassins');
+      assert.equal(await page.locator('.sl-card .ttl', { hasText: /Assassin.s Creed/ }).count(), 1, 'nor its apostrophe');
       await page.locator('#fr-q').fill('');
       await page.locator('[data-sort="close"]').click();
       const names = await page.locator('.sl-card .ttl').allInnerTexts();

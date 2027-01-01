@@ -4,7 +4,7 @@
 // you don't own too) grouped into the series' eras, the remakes, remasters and re-releases linked to
 // the games they are versions of, what to play next, the order you played them in, and - where the
 // story is told out of order - the story order.
-import { esc, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc, modal } from '../app.js';
+import { esc, searchText, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc, modal } from '../app.js';
 import { arrow, emptyState, mainGamesWords } from './shared.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
@@ -115,8 +115,6 @@ const SORTS = [
 ];
 
 const FIRST = 36;
-// "pokemon" finds Pokémon
-const plain = (t) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export async function franchises(view, stale) {
   const r = await api('/franchises');
@@ -142,7 +140,7 @@ export async function franchises(view, stale) {
     history.replaceState(history.state, '', u);
   };
   // (a search looks through them too, by their other names as well: "biohazard")
-  const found = () => { const want = plain(st.q.trim()); return (others || []).filter((f) => !want || [f.name, ...f.aliases].some((n) => plain(n).includes(want))); };
+  const found = () => { const want = searchText(st.q); return (others || []).filter((f) => !want || [f.name, ...f.aliases].some((n) => searchText(n).includes(want))); };
   const wanted = () => st.only !== 'other' && (st.others || !!st.q.trim());
   const fetchOthers = async () => {
     if (others || asking || !wanted() || !(r.known > r.curated)) return;
@@ -151,8 +149,8 @@ export async function franchises(view, stale) {
     if (!stale()) paint();
   };
   const paint = () => {
-    const want = plain(st.q.trim());
-    const list = r.items.filter((f) => (!want || plain(f.name).includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
+    const want = searchText(st.q);
+    const list = r.items.filter((f) => (!want || searchText(f.name).includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
     const by = SORTS.find((x) => x[0] === st.sort)[2];
     if (by) list.sort(by);
     // a big library has hundreds of series (a 75,000px page on a phone): the most played first, the rest on request
