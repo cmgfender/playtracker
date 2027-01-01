@@ -24,7 +24,11 @@ async function showcase(seed) {
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 
-test('demo: the year race is the year\'s top games, month by month, adding up to their year', async () => {
+// A day late in the year: on January 1 the demo has no play in the new year yet, so there is no race to check.
+const lateInTheYear = (t) => t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() });
+
+test('demo: the year race is the year\'s top games, month by month, adding up to their year', async (t) => {
+  lateInTheYear(t);
   const s = await showcase((db) => seedDemo(db, {}));
   assert.deepEqual(violations(s), []);
   const stamp = new Date(s.generated_at);
@@ -49,7 +53,8 @@ test('demo: the year race is the year\'s top games, month by month, adding up to
   assert.ok(s.art[race.games[0].game_id], 'art for the racers');
 });
 
-test('demo: platforms by year, the week grid, rarity and today\'s hours agree with their totals', async () => {
+test('demo: platforms by year, the week grid, rarity and today\'s hours agree with their totals', async (t) => {
+  lateInTheYear(t);
   const s = await showcase((db) => seedDemo(db, {}));
   const years = s.platform_years.map((y) => y.year);
   assert.deepEqual(years, [...years].sort((a, b) => a - b), 'oldest first');
@@ -73,6 +78,15 @@ test('demo: platforms by year, the week grid, rarity and today\'s hours agree wi
   // (the demo's daily syncs come at 4 AM: before then, today has no play yet, and no hours)
   assert.ok(sum(s.today.hours) <= s.today.total_minutes + 1, 'today\'s hours fit inside today');
   if (!s.today.total_minutes) assert.equal(sum(s.today.hours), 0, 'no play today, no hours');
+});
+
+test('demo: early on January 1 the new year has no race yet, and the older years stay', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2027, 0, 1, 3, 30).getTime() });
+  const s = await showcase((db) => seedDemo(db, {}));
+  assert.deepEqual(violations(s), []);
+  assert.equal(s.year, 2027);
+  assert.equal(s.year_race, null);
+  assert.ok(s.platform_years.length && s.platform_years.every((y) => y.year < 2027));
 });
 
 test('an empty library: no race, no years, no rarity, a flat today', async () => {
