@@ -81,3 +81,103 @@ test('days that do not account for the new minutes are left alone', () => {
   lib.read(at(14, 4), [game(330, at(13, 20), { 10: 500, 13: 30 })]);
   assert.deepEqual([lib.day(10), lib.day(13)], [0, 30]);
 });
+
+for (const state of ['unreadable','partial','same total']) test('Nintendo days arrive before the lifetime total (' + state + ')', t => {
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  for (const d of [9,10,11,12,13]) lib.read(at(d,4),[game(300, at(8,20),{8:60})]);
+  const days={8:60,10:60,11:50};
+  const pending={...game(state==='unreadable'?null:300, at(11,21),days), incompletePlaytime:state==='partial'};
+  lib.read(at(14,4),[pending]);
+  lib.read(at(15,4),[pending]);
+  assert.equal(lib.plays().length,0);
+  const complete=game(410,at(11,21),days);
+  lib.read(at(16,4),[complete]);
+  lib.read(at(17,4),[complete]);
+  assert.deepEqual([8,10,11,14,16].map(lib.day),[0,60,50,0,0]);
+  assert.equal(lib.plays().reduce((s,p)=>s+p.minutes,0),110);
+  assert.equal(lib.undated(),0);
+});
+
+test('an uncredited Nintendo report with no days keeps the earlier comparison date',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(13,4),[game(300,at(8,20))]);
+  lib.read(at(14,4),[game(null,at(11,21))]);
+  lib.read(at(15,4),[game(300,at(11,21))]);
+  const days={8:60,10:60,11:50};
+  lib.read(at(16,4),[game(410,at(11,21),days)]);
+  assert.deepEqual([8,10,11].map(lib.day),[0,60,50]);
+  lib.read(at(17,4),[game(470,at(11,22),{...days,11:110})]);
+  assert.deepEqual([8,10,11].map(lib.day),[0,60,110]);
+  assert.equal(lib.db.prepare('SELECT playtime_min FROM entries').get().playtime_min,470);
+});
+
+test('a revised Nintendo day with no new total does not consume future play on another day',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(13,4),[game(300,at(12,20),{12:30})]);
+  lib.read(at(14,4),[game(300,at(12,20),{12:90})]);
+  lib.read(at(15,4),[game(360,at(14,20),{12:90,14:60})]);
+  assert.deepEqual([12,14].map(lib.day),[0,60]);
+  assert.equal(lib.undated(),0);
+});
+
+for (const last of [null,at(9,20)]) test('a partial first Switch total is history when the other console catches up ('+(last?'old last play':'no last play')+')',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  const first={...game(30,last),incompletePlaytime:true};
+  lib.read(at(10,4),[first]);
+  lib.read(at(11,4),[first]);
+  lib.read(at(12,4),[game(330,last)]);
+  lib.read(at(13,4),[game(330,last)]);
+  assert.equal(lib.db.prepare('SELECT playtime_min FROM entries').get().playtime_min,330);
+  assert.equal(lib.plays().length,0);
+  lib.read(at(14,4),[game(375,at(13,20),{13:45})]);
+  assert.equal(lib.day(13),45);
+  assert.equal(lib.plays().reduce((a,s)=>a+s.minutes,0),45);
+});
+
+test('the first full Switch report separates a new evening from previously missing history',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(10,4),[{...game(30,at(9,21),{9:30}),incompletePlaytime:true}]);
+  lib.read(at(11,4),[{...game(30,at(10,20),{9:30,10:45}),incompletePlaytime:true}]);
+  lib.read(at(12,4),[game(375,at(10,20),{9:30,10:45})]);
+  assert.equal(lib.db.prepare('SELECT baseline_min FROM entries').get().baseline_min,330);
+  assert.equal(lib.day(10),45);
+  assert.equal(lib.plays().reduce((a,s)=>a+s.minutes,0),45);
+  lib.read(at(13,4),[game(405,at(12,20),{9:30,10:45,12:30})]);
+  assert.deepEqual([10,12].map(lib.day),[45,30]);
+});
+
+test('an unchanged full Switch report confirms the starting total exactly once',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(10,4),[{...game(30,null),incompletePlaytime:true}]);
+  lib.read(at(11,4),[game(30,null)]);
+  lib.read(at(12,4),[game(80,at(11,20))]);
+  assert.equal(lib.day(11),50);
+  assert.equal(lib.db.prepare('SELECT baseline_min FROM entries').get().baseline_min,30);
+});
+
+test('a total with no earlier launch timestamp still keeps new days that arrived ahead of the total',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(9,4),[game(300,null)]);
+  lib.read(at(14,4),[game(300,at(11,21),{10:60,11:50})]);
+  lib.read(at(15,4),[game(410,at(11,21),{10:60,11:50})]);
+  assert.deepEqual([10,11].map(lib.day),[60,50]);
+});
+
+test('a recovered Switch total does not invent a last play stamp from the first sync time',t=>{
+  const lib=library('nintendo');
+  t.after(()=>lib.db.close());
+  lib.read(at(9,4),[{...game(0,null),incompletePlaytime:true}]);
+  lib.read(at(11,4),[game(360,null)]);
+  const e=lib.db.prepare('SELECT hist, baseline_min, last_played_at FROM entries').get();
+  assert.equal(e.baseline_min,360);
+  assert.equal(e.last_played_at,null);
+  assert.equal(JSON.parse(e.hist).last_played_at ?? null,null);
+  assert.equal(lib.plays().length,0);
+});
