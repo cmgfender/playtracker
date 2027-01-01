@@ -93,7 +93,9 @@ describe('what should I play? for someone choosing', () => {
     // five Saturdays are too few to go by; with more, a long session
     clock.set(local(2026, 3, 21, 20));
     assert.equal((await pick({ usual: 'true', minutes: '60' })).usual, null);
-    for (let w = 7; w < 12; w++) sit(g, local(2026, 3, 21, 23) - w * 7 * DAY, 240);
+    // Keep 23:00 local across the spring clock change. Subtracting fixed
+    // 24-hour days can put the start just outside the two-hour window.
+    for (let w = 7; w < 12; w++) sit(g, local(2026, 3, 21 - w * 7, 23), 240);
     clock.set(local(2026, 3, 21, 20, 1));
     await h.post('/suggest/feedback', { game_id: g.id, action: 'reset' });
     const s = await pick({ usual: 'true', minutes: '60' });

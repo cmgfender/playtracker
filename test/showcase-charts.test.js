@@ -24,7 +24,8 @@ async function showcase(seed) {
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 
-test('demo: the year race is the year\'s top games, month by month, adding up to their year', async () => {
+test('demo: the year race is the year\'s top games, month by month, adding up to their year', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() });
   const s = await showcase((db) => seedDemo(db, {}));
   assert.deepEqual(violations(s), []);
   const stamp = new Date(s.generated_at);
@@ -49,7 +50,8 @@ test('demo: the year race is the year\'s top games, month by month, adding up to
   assert.ok(s.art[race.games[0].game_id], 'art for the racers');
 });
 
-test('demo: platforms by year, the week grid, rarity and today\'s hours agree with their totals', async () => {
+test('demo: platforms by year, the week grid, rarity and today\'s hours agree with their totals', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() });
   const s = await showcase((db) => seedDemo(db, {}));
   const years = s.platform_years.map((y) => y.year);
   assert.deepEqual(years, [...years].sort((a, b) => a - b), 'oldest first');
@@ -73,6 +75,16 @@ test('demo: platforms by year, the week grid, rarity and today\'s hours agree wi
   // (the demo's daily syncs come at 4 AM: before then, today has no play yet, and no hours)
   assert.ok(sum(s.today.hours) <= s.today.total_minutes + 1, 'today\'s hours fit inside today');
   if (!s.today.total_minutes) assert.equal(sum(s.today.hours), 0, 'no play today, no hours');
+});
+
+test('before the first sync of January, last year stays in platform history without a new race', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2027, 0, 1, 0, 30).getTime() });
+  const s = await showcase((db) => seedDemo(db, {}));
+  assert.deepEqual(violations(s), []);
+  assert.equal(s.reporting_day, '2027-01-01');
+  assert.equal(s.year_stats.total_minutes, 0);
+  assert.equal(s.year_race, null);
+  assert.equal(s.platform_years.at(-1).year, 2026);
 });
 
 test('an empty library: no race, no years, no rarity, a flat today', async () => {
