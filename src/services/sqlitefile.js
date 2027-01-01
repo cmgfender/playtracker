@@ -136,7 +136,7 @@ export function readSqlite(buf, wal = null) {
     }
   }
 
-  function values(record) {
+  function values(record, names = []) {
     const out = [];
     let [end, at] = varint(record, 0);
     let from = end;
@@ -146,6 +146,11 @@ export function readSqlite(buf, wal = null) {
       if (from + length > record.length) throw damaged();
       const b = record.subarray(from, from + length);
       from += length;
+      // Galaxy user IDs can differ below Number's precision. Never join two people's data by rounding.
+      if (type === 6 && names[out.length] === 'userid') {
+        out.push(b.readBigInt64BE(0).toString());
+        continue;
+      }
       out.push(type === 0 ? null : type === 8 ? 0 : type === 9 ? 1 : type === 7 ? b.readDoubleBE(0)
         : type < 7 ? (length === 8 ? Number(b.readBigInt64BE(0)) : b.readIntBE(0, length)) : type % 2 ? words(b) : b);
     }
@@ -164,7 +169,7 @@ export function readSqlite(buf, wal = null) {
       const t = tables.get(table);
       if (!t) return;
       for (const [rowid, record] of cells(t.root)) {
-        const v = values(record);
+        const v = values(record, t.names);
         /** @type {Record<string, any>} */
         const row = { __proto__: null };
         t.names.forEach((name, i) => { row[name] = i === t.rowid && v[i] == null ? rowid : v[i] ?? null; });

@@ -154,3 +154,46 @@ export function readText(bytes) {
   for (const x of b) if (x > 127) high++;
   return new TextDecoder(high * 8 < b.length ? 'windows-1252' : 'utf-8').decode(b);
 }
+
+
+// The dedicated GOG picker never sends an entire Heroic folder. Extract
+// only the GOG titles and corresponding local play counters in the browser.
+export async function gogSelection(picked, folderMode, base64) {
+  const path = f => (f.webkitRelativePath || f.name).replace(/\\/g, '/');
+  const files = folderMode ? picked.filter(f => /^(?:[^/]+\/)?(?:store\/timestamp|store_cache\/gog_library)\.json$/i.test(path(f))) : picked;
+  const find = name => files.find(f => f.name.toLowerCase() === name);
+  if (files.reduce((n,f) => n + f.size, 0) > MAX_FILE) throw new Error('This import is larger than 64 MB. For Galaxy, choose gameDB.csv from the GOG Galaxy Export Script instead.');
+  if (folderMode || find('timestamp.json') || find('gog_library.json')) {
+    const timeFile = find('timestamp.json'), libraryFile = find('gog_library.json');
+    if (!timeFile || !libraryFile || files.length !== 2)
+      throw new Error('Choose the heroic folder itself, or select both store/timestamp.json and store_cache/gog_library.json.');
+    const json = async f => {
+      try { return JSON.parse(readText(await f.arrayBuffer())); }
+      catch { throw new Error('Couldn’t read ' + f.name + '. Close Heroic and choose the folder again.'); }
+    };
+    const times = await json(timeFile);
+    const library = await json(libraryFile);
+    if (!times || typeof times !== 'object' || Array.isArray(times) || !Array.isArray(library?.games))
+      throw new Error('Refresh your GOG library in Heroic, then close Heroic and choose its folder again.');
+    const games = [], played = Object.create(null);
+    for (const g of library.games) {
+      if (!g?.app_name || typeof g.title !== 'string' || (g.runner && g.runner !== 'gog')) continue;
+      const id = String(g.app_name);
+      const t = Object.hasOwn(times,id) ? times[id] : null;
+      if (!t || !(t.totalPlayed > 0 || t.lastPlayed)) continue;
+      games.push({app_name:id, title:g.title, runner:'gog'});
+      played[id] = {totalPlayed:t.totalPlayed, firstPlayed:t.firstPlayed, lastPlayed:t.lastPlayed};
+    }
+    if (!games.length) throw new Error('No played GOG games found in Heroic. Check that Heroic shows hours for these games.');
+    return [
+      {name:'gog_library.json',text:JSON.stringify({games})},
+      {name:'timestamp.json',text:JSON.stringify(played)},
+    ];
+  }
+  if (files.length === 1 && find('gamedb.csv')) return [{name:'gameDB.csv',text:readText(await files[0].arrayBuffer())}];
+  const main = find('pga.db') || find('galaxy-2.0.db');
+  const wal = main && find(main.name.toLowerCase() + '-wal');
+  if (!main || files.length !== (wal ? 2 : 1))
+    throw new Error('Choose one pga.db from Lutris, galaxy-2.0.db or gameDB.csv from Galaxy, or the heroic folder. A Lutris JSON export leaves out the store.');
+  return Promise.all([main, wal].filter(Boolean).map(async f => ({name:f.name.toLowerCase(),base64:await base64(f)})));
+}

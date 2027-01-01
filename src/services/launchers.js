@@ -274,7 +274,7 @@ function launchbox(files) {
   return { rows, left_out: left };
 }
 
-function heroic(files) {
+function heroic(files, gogOnly = false) {
   const names = new Map(); let times = null;
   const STORE = { legendary: 'epic', gog: 'gog', nile: 'amazon', sideload: 'pc' };
   for (const f of files) {
@@ -282,10 +282,12 @@ function heroic(files) {
     if (!j || typeof j !== 'object') continue;
     const file = lower(parts(f.name).at(-1));
     if (file === 'timestamp.json') { times = j; continue; }
+    if (gogOnly && file !== 'gog_library.json') continue;
     const list = [j, ...Object.values(j)].filter(Array.isArray).flat();
     for (const g of list) {
       if (!g || typeof g !== 'object' || !g.app_name || typeof g.title !== 'string') continue;
       const store = STORE[g.runner] || STORE[Object.keys(STORE).find((k) => file.startsWith(k))] || 'pc';
+      if (gogOnly && store !== 'gog') continue;
       names.set(String(g.app_name), { title: g.title, platform: store });
     }
   }
@@ -294,7 +296,7 @@ function heroic(files) {
   for (const [id, t] of Object.entries(times)) {
     if (!t || typeof t !== 'object' || !(t.totalPlayed > 0 || t.lastPlayed)) continue;
     const g = names.get(id);
-    if (!g) { unnamed++; continue; }
+    if (!g) { if (!gogOnly) unnamed++; continue; }
     rows.push({ ...g, playtime_minutes: Math.round(Number(t.totalPlayed) || 0), first_played: t.firstPlayed, last_played: t.lastPlayed });
   }
   if (!rows.length && unnamed) throw new HttpError(400, 'Heroic keeps the names of your games in its store_cache folder. Choose the whole heroic folder so it is included.');
@@ -327,10 +329,14 @@ function playnite(csv) {
   return { rows, left_out: left };
 }
 
-function gogGalaxy(csv) {
-  const rows = []; let left = 0;
+function gogGalaxy(csv, gogOnly = false) {
+  const rows = []; let left = 0, shared = 0;
   for (const g of csv) {
     const list = String(g.platformlist || '').replace(/^\[|\]$/g, '').split(/[\t,;]/).map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
+    if (gogOnly && (list.length !== 1 || !/^gog(?:\.com| galaxy)?$/i.test(list[0]))) {
+      if (list.some(store => /^gog\b/i.test(store))) shared++;
+      continue;
+    }
     const stars = Number(g.myrating) || 0;
     const row = {
       // the time is all the stores' together: with several, the row stands for the whole game
@@ -341,7 +347,8 @@ function gogGalaxy(csv) {
     };
     if (row.title && worth(row)) rows.push(row); else left++;
   }
-  return { rows, left_out: left };
+  const notes = shared ? [`Left out ${shared} ${shared === 1 ? 'game' : 'games'} with a combined total for several stores. Choose galaxy-2.0.db to separate their hours.`] : [];
+  return { rows, left_out: left, notes };
 }
 
 function grouvee(csv) {
@@ -374,6 +381,37 @@ const clockTime = (v) => {
 };
 /** Unix seconds as a moment; 0 is never. */
 const unixTime = (v) => (Number(v) > 0 && Number(v) < 1e11 ? new Date(Number(v) * 1000).toISOString() : undefined);
+
+// Lutris stores hours as a real number and last play as Unix seconds. Its
+// ordinary command-line export omits the service that identifies GOG.
+function lutrisDatabase(db, gogOnly) {
+  const rows = [], products = new Map();
+  let left = 0;
+  for (const g of db.rows('games')) {
+    const service = lower(g.service);
+    if (gogOnly && service !== 'gog') continue;
+    const title = typeof g.name === 'string' ? g.name.trim() : '';
+    const platform = service === 'egs' ? 'epic' : PC_STORES.includes(service) ? service
+      : lower(g.runner) === 'steam' ? 'steam' : 'pc';
+    const hours = g.playtime;
+    const row = { title, platform,
+      playtime_minutes: Number.isFinite(hours) && hours > 0 ? Math.round(hours * 60) : 0,
+      last_played: Number.isFinite(g.lastplayed) && g.lastplayed >= 315532800 && g.lastplayed <= Date.now()/1000 ? unixTime(g.lastplayed) : undefined };
+    if (!title || !worth(row)) { left++; continue; }
+    // A second installation of the same product can carry the same counter.
+    const product = String(g.service_id ?? '').trim();
+    const key = service && product ? JSON.stringify([service, product]) : null;
+    const earlier = key && products.get(key);
+    if (earlier) {
+      earlier.playtime_minutes = Math.max(earlier.playtime_minutes, row.playtime_minutes);
+      if (row.last_played > (earlier.last_played || '')) earlier.last_played = row.last_played;
+    } else {
+      rows.push(row);
+      if (key) products.set(key, row);
+    }
+  }
+  return { rows, left_out: left };
+}
 
 function lutris(list) {
   // lutris -lj: play time as H:MM:SS, the last play in local time, null (once 0:00:00 and 1970) for never
@@ -737,7 +775,9 @@ function finish(source_app, out) {
  * `person` is whose games were read from GOG Galaxy last time, and comes back with whose they are now.
  * `once`: a timer beside the game, so a game an account already counts must not come in a second time.
  */
-export function appFiles(files, { person } = {}) {
+export function appFiles(files, { person, store, profile } = {}) {
+  if (store != null && store !== 'gog') throw new HttpError(400, 'Choose GOG or import the whole file.');
+  const gogOnly = store === 'gog';
   if (files.length > MAX_FILES) throw new HttpError(400, 'Too many files. Choose only the folder this app keeps its play time in.');
   if (files.reduce((a, f) => a + sizeOf(f), 0) > MAX_TEXT) {
     throw new HttpError(413, files.some((f) => /galaxy-2\.0\.db$/i.test(f.name)) ? 'This GOG Galaxy database is too large to read here. Use the GOG Galaxy Export Script and choose the gameDB.csv it makes.' : 'These files are too large to import at once.');
@@ -758,10 +798,42 @@ export function appFiles(files, { person } = {}) {
   const gaiden = dbs.find((d) => d.has('games', 'name', 'play_time', 'last_play_date'));
   const miyoo = dbs.find((d) => d.has('rom', 'id', 'name', 'file_path') && d.has('play_activity', 'rom_id', 'play_time'));
   const gog = dbs.find(isGalaxy);
+  const pga = dbs.find(d => d.has('games', 'name', 'playtime', 'lastplayed', 'service', 'service_id'));
+  if (profile != null && (!gogOnly || !gog)) throw new HttpError(400, 'Choose a person from a GOG Galaxy database.');
+  if (gogOnly) {
+    const exports = named(/^gameDB\.csv$/i);
+    const times = named(/^timestamp\.json$/i), cache = named(/^gog_library\.json$/i);
+    if (times.length > 1 || cache.length > 1 || dbs.length + exports.length + Number(!!(times.length || cache.length)) > 1)
+      throw new HttpError(400, 'Choose one launcher and one library at a time.');
+    if (times.length && !cache.length) throw new HttpError(400, 'Choose the heroic folder with both store_cache/gog_library.json and store/timestamp.json.');
+    if (cache.length && !times.length) throw new HttpError(400, 'Choose the heroic folder so store/timestamp.json is included.');
+    let app, out;
+    if (gog) {
+      app = 'GOG Galaxy';
+      out = galaxy(gog, person, { gogOnly, profile });
+      if (out.profiles) return { store, profiles: out.profiles };
+    } else if (pga) {
+      app = 'Lutris';
+      out = lutrisDatabase(pga, true);
+    } else if (times.length) {
+      app = 'Heroic';
+      out = heroic([...times, ...cache], true);
+    } else if (exports.length && typeof exports[0].text === 'string') {
+      app = 'GOG Galaxy';
+      out = gogGalaxy(parseCsv(appHeader(exports[0].text)), true);
+      if (!out.rows.length && out.notes.length) throw new HttpError(400, out.notes[0]);
+    } else {
+      throw new HttpError(400, 'Choose pga.db from Lutris, the heroic folder or galaxy-2.0.db from Galaxy. A Lutris JSON export does not identify the store.');
+    }
+    const rows = out.rows.filter(row => row.platform === 'gog');
+    if (!rows.length) throw new HttpError(400, 'No played GOG games found. Check that the launcher lists playtime for GOG games and that you chose the right library.');
+    return finish(app, { ...out, rows, store, notes: [...(out.notes || []), 'Only GOG games are included.'] });
+  }
   const deck = dbs.filter((d) => d.has('play_time', 'date_time', 'duration', 'game_id') && d.has('game_dict', 'game_id', 'name'));
   const found = [
     gaiden && ['Gaming Gaiden', () => gamingGaiden(gaiden)],
     gog && ['GOG Galaxy', () => galaxy(gog, person)],
+    pga && ['Lutris', () => lutrisDatabase(pga, false)],
     miyoo && ['Onion', () => onion(miyoo)],
     deck.length && ['PlayTime for Steam Deck', () => deckPlayTime(deck)],
     reports.length && ['Call of Duty', () => callOfDuty(reports)],
