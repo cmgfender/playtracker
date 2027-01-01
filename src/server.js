@@ -556,7 +556,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
-    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for the helper on a PC only' });
+    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for Vestigo PC Game Tool only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our

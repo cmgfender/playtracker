@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vestigo's helper for Linux, Steam Deck included.
+"""Vestigo PC Game Tool, for Linux, Steam Deck included.
 
 Heroic, Lutris and Prism Launcher keep how long you played each game in files on this computer. This script reads
 them every ten minutes and sends Vestigo the name, minutes, first and last play of those games. That is all it
@@ -27,13 +27,13 @@ from pathlib import Path
 HOME = Path.home()
 DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local' / 'share')
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
-FOLDER = DATA / 'vestigo' / 'launcher-helper'
+FOLDER = DATA / 'vestigo' / 'pc-game-tool'
 SCRIPT = FOLDER / 'launchers.py'
 SETTINGS = FOLDER / 'settings.json'
 LOG = FOLDER / 'last-run.txt'
 UNITS = CONFIG / 'systemd' / 'user'
-NAME = 'vestigo-launchers'
-CRON_MARK = '# Vestigo launcher helper'
+NAME = 'vestigo-pc-game-tool'
+CRON_MARK = '# Vestigo PC Game Tool'
 
 HEROIC = [CONFIG / 'heroic', HOME / '.var/app/com.heroicgameslauncher.hgl/config/heroic']
 PRISM = [DATA / 'PrismLauncher', HOME / '.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher']
@@ -178,7 +178,7 @@ def send(saved, games, found):
     who = hashlib.sha256(('id:' + key).encode()).hexdigest()[:16]
     request = urllib.request.Request(server + REPORT, data=body, method='POST', headers={
         'Authorization': 'Vestigo1 ' + ':'.join((who, n, digest, sign(key, 'POST', REPORT, n, digest))),
-        'Content-Type': 'application/json', 'User-Agent': 'Vestigo-helper'})
+        'Content-Type': 'application/json', 'User-Agent': 'Vestigo-PC-Game-Tool'})
     try:
         with urllib.request.build_opener(Stay).open(request, timeout=90) as r:
             status, text, given = r.status, r.read(1000000), r.headers.get('X-Vestigo-Signature')
@@ -218,8 +218,8 @@ def start():
     python = sys.executable or 'python3'
     if shutil.which('systemctl'):
         UNITS.mkdir(parents=True, exist_ok=True)
-        (UNITS / (NAME + '.service')).write_text('[Unit]\nDescription=Sends play time to Vestigo\n\n[Service]\nType=oneshot\nNice=10\nNoNewPrivileges=true\nExecStart="%s" -I "%s" --run\n' % (python.replace('%', '%%'), str(SCRIPT).replace('%', '%%')))
-        (UNITS / (NAME + '.timer')).write_text('[Unit]\nDescription=Sends play time to Vestigo\n\n[Timer]\nOnCalendar=*:0/10\nRandomizedDelaySec=60\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n')
+        (UNITS / (NAME + '.service')).write_text('[Unit]\nDescription=Vestigo PC Game Tool, sends play time to Vestigo\n\n[Service]\nType=oneshot\nNice=10\nNoNewPrivileges=true\nExecStart="%s" -I "%s" --run\n' % (python.replace('%', '%%'), str(SCRIPT).replace('%', '%%')))
+        (UNITS / (NAME + '.timer')).write_text('[Unit]\nDescription=Vestigo PC Game Tool, sends play time to Vestigo\n\n[Timer]\nOnCalendar=*:0/10\nRandomizedDelaySec=60\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n')
         run('systemctl', '--user', 'daemon-reload')
         if run('systemctl', '--user', 'enable', '--now', NAME + '.timer').returncode == 0:
             return True
@@ -295,7 +295,7 @@ def set_up(server, key):
 def main(args):
     if args == ['--remove']:
         remove()
-        print('The Vestigo helper is gone from this computer. What it sent stays in Vestigo.')
+        print('Vestigo PC Game Tool is gone from this computer. What it sent stays in Vestigo.')
     elif args == ['--run']:
         look()
     else:

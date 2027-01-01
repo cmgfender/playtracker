@@ -30,7 +30,7 @@ export function register(r, app, ctx) {
     };
   };
   const STATUS = '{ pcs: [{ id, name, created_at, last_used_at }], accounts: [{ id, platform, last_sync_at }], not_connected: { epic?: games, pcgames?: games } }';
-  r.get('/api/v1/galaxy', status, { summary: 'GOG, Epic and other PC games through the helper on your PCs: the PCs that send, and when each account last heard from one', returns: STATUS });
+  r.get('/api/v1/galaxy', status, { summary: 'GOG, Epic and other PC games through Vestigo PC Game Tool: the PCs that send, and when each account last heard from one', returns: STATUS });
 
   r.post('/api/v1/galaxy/keys', () => {
     if (app.runtime === 'ios') throw new HttpError(400, 'A PC can’t reach a library that is kept on the iPhone. This needs a Vestigo server.');
@@ -38,7 +38,7 @@ export function register(r, app, ctx) {
     // (a line nobody pasted within a day is no PC)
     db.prepare("DELETE FROM api_tokens WHERE scope = 'helper' AND last_used_at IS NULL AND created_at < ?").run(Date.now() - 86_400_000);
     return { ...auth.createHelperToken(), sums: { windows: sumOf('windows.ps1'), linux: sumOf('launchers.py') } };
-  }, { summary: 'A key for the helper on one PC (shown once). It signs the play time that PC sends, and opens nothing else', returns: '{ id, token, scope: helper, sums: { windows, linux } (the SHA-256 of each script) }' });
+  }, { summary: 'A key for Vestigo PC Game Tool on one PC (shown once). It signs the play time that PC sends, and opens nothing else', returns: '{ id, token, scope: helper, sums: { windows, linux } (the SHA-256 of each script) }' });
 
   r.post('/api/v1/galaxy/report', async (c) => {
     const { body } = c; const key = c.auth?.scope === 'helper' ? c.auth.token_id : 0;
@@ -62,8 +62,8 @@ export function register(r, app, ctx) {
     if (key && pc) db.prepare('UPDATE api_tokens SET name = ?1 WHERE id = ?2 AND name IS NOT ?1').run(body.watch ? pc : `${sourceOf(body)} on ${pc}`, key);
     return out;
   }, {
-    summary: `What the helper read or saw on a PC, for the accounts ${HELPED.join(', ')}. From GOG Galaxy (times, played, names, extras; same: true when nothing changed), from Heroic and Lutris (from, games), and the games it saw running (watch). New minutes become sessions`,
+    summary: `What Vestigo PC Game Tool read or saw on a PC, for the accounts ${HELPED.join(', ')}. From GOG Galaxy (times, played, names, extras; same: true when nothing changed), from Heroic and Lutris (from, games), and the games it saw running (watch). New minutes become sessions`,
     body: '{ pc?, now? (the PC’s clock, ms), times: [{ user, key: "gog_<id>" | "epic_<id>", minutes }], played: [{ user, key, at: "YYYY-MM-DD HH:MM:SS" (UTC) }], names: [{ user?, key, type: title|originalTitle, value: JSON text }], extras: [{ key }], watch?: { sessions: [{ store, game?, title, start, end, galaxy? }], playing: [{ store, game?, title, start, galaxy? }], steam_user? } } | { pc?, from?: ["Heroic", "Lutris"], games: [{ key, title, minutes, first?, last? (when it ended) }] }',
-    returns: '{ ok, accounts: [{ platform, games, new_minutes?, paused? }], not_connected: { epic?: games }, send_all? }. A helper’s message is signed (see auth.js) and so is its answer; 410 with details.code key_ended, signed, when its key was turned off, so the helper removes itself',
+    returns: '{ ok, accounts: [{ platform, games, new_minutes?, paused? }], not_connected: { epic?: games }, send_all? }. Its message is signed (see auth.js) and so is its answer; 410 with details.code key_ended, signed, when its key was turned off, so the tool removes itself',
   });
 }

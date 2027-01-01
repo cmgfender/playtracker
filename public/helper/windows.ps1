@@ -1,6 +1,6 @@
-# Vestigo's helper for Windows.
+# Vestigo PC Game Tool, for Windows.
 #
-# Most PC stores never say how long you played. This helper notices when a game runs on this PC and tells your
+# Most PC stores never say how long you played. This tool notices when a game runs on this PC and tells your
 # Vestigo which game, from when to when. If GOG Galaxy is here, it also reads the play time Galaxy has kept.
 #
 # What it does
@@ -21,8 +21,8 @@
 #     kept here locked to your Windows user.
 #   - The program below is made on this PC from the text you can read here, by the compiler that is part of Windows.
 #
-# It is set up with the line Vestigo shows under Accounts. To take it off, disconnect this PC there: the helper then
-# removes itself. Or run this script with -Remove. Everything it keeps is in %LOCALAPPDATA%\Vestigo\pc-helper,
+# It is set up with the line Vestigo shows under Accounts. To take it off, disconnect this PC there: the tool then
+# removes itself. Or run this script with -Remove. Everything it keeps is in %LOCALAPPDATA%\Vestigo\pc-game-tool,
 # the last message it sent among it (last-sent.json).
 #
 # (Plain ASCII, and nothing newer than the Windows PowerShell 5.1 and C# 5 that come with Windows.)
@@ -34,9 +34,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$TaskName = 'Vestigo helper'
-$Home_ = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Vestigo') 'pc-helper'
-$Exe = Join-Path $Home_ 'VestigoHelper.exe'
+$TaskName = 'Vestigo PC Game Tool'
+$Home_ = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Vestigo') 'pc-game-tool'
+$Exe = Join-Path $Home_ 'VestigoPCGameTool.exe'
 
 $Source = @'
 using System;
@@ -52,8 +52,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Vestigo helper")]
-[assembly: AssemblyProduct("Vestigo helper")]
+[assembly: AssemblyTitle("Vestigo PC Game Tool")]
+[assembly: AssemblyProduct("Vestigo PC Game Tool")]
 [assembly: AssemblyDescription("Tells your Vestigo which game runs on this PC, from when to when")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
@@ -489,7 +489,7 @@ static class Helper {
       if (play == null) {
         if (end != 0) continue;
         play = new Play { Store = p.Game.Store, Id = p.Game.Id, Title = p.Game.Title, Start = Math.Min(now, p.Born), End = -1 };
-        // (this helper was started again while the game ran on: its start stays, a night asleep in between stays out)
+        // (this tool was started again while the game ran on: its start stays, a night asleep in between stays out)
         Play old = before.Find(delegate(Play x) { return x.Name == play.Name && p.Born <= x.Seen; });
         if (old != null) { play.Start = Math.Max(play.Start, old.Start); play.Galaxy = old.Galaxy; before.Remove(old); }
         playing.Add(play); due = true;
@@ -503,7 +503,7 @@ static class Helper {
     }
     // over, unless it comes straight back (a game that starts itself again after a patch)
     foreach (Play p in playing.ToArray()) if (p.End > 0 && now - p.End >= look * 2000L) { playing.Remove(p); Over(p); }
-    // what ran when this helper was last stopped, and doesn't any more
+    // what ran when this tool was last stopped, and doesn't any more
     foreach (Play p in before) Over(p);
     before.Clear();
   }
@@ -553,7 +553,7 @@ static class Helper {
     number = Math.Max(number + 1, Now()); Save(); // (a number is never used twice, even if this stops right here)
     string n = number.ToString(), sum = Sha(body);
     HttpWebRequest r = (HttpWebRequest)WebRequest.Create(server + Report);
-    r.Method = "POST"; r.ContentType = "application/json"; r.UserAgent = "Vestigo-helper"; r.AllowAutoRedirect = false; r.KeepAlive = false;
+    r.Method = "POST"; r.ContentType = "application/json"; r.UserAgent = "Vestigo-PC-Game-Tool"; r.AllowAutoRedirect = false; r.KeepAlive = false;
     r.Timeout = r.ReadWriteTimeout = 60000; r.ServicePoint.Expect100Continue = false;
     r.Headers["Authorization"] = "Vestigo1 " + Sha("id:" + key).Substring(0, 16) + ":" + n + ":" + sum + ":" + Sign("POST", Report, n, sum);
     byte[] bytes = Encoding.UTF8.GetBytes(body);
@@ -614,9 +614,9 @@ static class Helper {
 
   /** Disconnected in Vestigo: nothing stays behind. */
   static void Leave() {
-    Start("schtasks.exe", "/Delete /TN \"Vestigo helper\" /F", Here).WaitForExit(20000);
+    Start("schtasks.exe", "/Delete /TN \"Vestigo PC Game Tool\" /F", Here).WaitForExit(20000);
     // (a program can't delete itself while it runs. The folder's name is fixed, so nothing of yours is in this line)
-    Start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & rmdir /s /q pc-helper", Path.GetDirectoryName(Here));
+    Start("cmd.exe", "/d /c ping -n 4 127.0.0.1 >nul & rmdir /s /q pc-game-tool", Path.GetDirectoryName(Here));
     throw new OperationCanceledException(Gone);
   }
   static Process Start(string program, string line, string at) {
@@ -655,7 +655,7 @@ static class Helper {
       try { return SetUp(args[1]); } catch (Exception e) { Console.WriteLine("! " + e.Message); return 1; }
     }
     bool first;
-    using (Mutex one = new Mutex(true, "Local\\VestigoHelper", out first)) {
+    using (Mutex one = new Mutex(true, "Local\\VestigoPCGameTool", out first)) {
       if (!first) return 0;
       try { LoadSettings(); Load(); } catch (Exception e) { Log("The settings could not be read. Paste a new line from Vestigo. " + e.Message); return 1; }
       Win.ProcessIdToSessionId((uint)Process.GetCurrentProcess().Id, out session);
@@ -677,7 +677,7 @@ static class Helper {
 
 function Stop-Helper {
   Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Stop-ScheduledTask
-  Get-Process -Name 'VestigoHelper' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | ForEach-Object { try { $_.Kill(); [void]$_.WaitForExit(10000) } catch { } }
+  Get-Process -Name 'VestigoPCGameTool' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | ForEach-Object { try { $_.Kill(); [void]$_.WaitForExit(10000) } catch { } }
 }
 
 function Remove-Helper {
@@ -691,11 +691,11 @@ function New-Helper {
   if (-not (Test-Path -LiteralPath $compiler)) { $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
   if (-not (Test-Path -LiteralPath $compiler)) { throw 'This Windows has no .NET Framework 4. Turn it on under "Turn Windows features on or off", then paste the line again.' }
   [void](New-Item -ItemType Directory -Path $Home_ -Force)
-  $code = Join-Path $Home_ 'VestigoHelper.cs'
+  $code = Join-Path $Home_ 'VestigoPCGameTool.cs'
   [IO.File]::WriteAllText($code, $Source)
   [IO.File]::WriteAllText("$Exe.config", '<configuration><startup><supportedRuntime version="v4.0"/></startup><runtime><gcConcurrent enabled="false"/><AppContextSwitchOverrides value="Switch.System.Net.DontEnableSystemDefaultTlsVersions=false;Switch.System.Net.DontEnableSchUseStrongCrypto=false"/></runtime></configuration>')
   $said = & $compiler /nologo /target:winexe /optimize+ /warn:0 /r:System.dll /r:System.Core.dll /r:System.Security.dll "/out:$Exe" $code
-  if ($LASTEXITCODE -ne 0) { throw "The helper could not be made: $said" }
+  if ($LASTEXITCODE -ne 0) { throw "Vestigo PC Game Tool could not be made: $said" }
 }
 
 function Set-Helper {
@@ -704,7 +704,7 @@ function Set-Helper {
   $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true
   $start.StandardOutputEncoding = New-Object Text.UTF8Encoding -ArgumentList $false
   try { $p = [Diagnostics.Process]::Start($start) } catch {
-    throw "Windows did not let the helper start. If Smart App Control is on (Windows Security, App & browser control), it blocks every program without a paid signature, this one too. $($_.Exception.InnerException.Message)"
+    throw "Windows did not let Vestigo PC Game Tool start. If Smart App Control is on (Windows Security, App & browser control), it blocks every program without a paid signature, this one too. $($_.Exception.InnerException.Message)"
   }
   foreach ($x in @($Key) + @($Folder)) { if ($x) { $p.StandardInput.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($x))) } }
   $p.StandardInput.Close()
@@ -724,13 +724,13 @@ function Start-Helper {
   foreach ($try in 1..20) {
     Start-ScheduledTask -TaskName $TaskName
     Start-Sleep -Milliseconds 500
-    if (Get-Process -Name 'VestigoHelper' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) { return }
+    if (Get-Process -Name 'VestigoPCGameTool' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) { return }
   }
 }
 
 if ($Remove) {
   Remove-Helper
-  Write-Host 'The Vestigo helper is gone from this PC. What it sent stays in Vestigo.'
+  Write-Host 'Vestigo PC Game Tool is gone from this PC. What it sent stays in Vestigo.'
   return
 }
 $Server = "$Server".Trim().TrimEnd('/')
@@ -741,7 +741,7 @@ try {
   New-Helper
   if (Set-Helper) {
     Start-Helper
-    Write-Host 'Done. Vestigo now follows along by itself while this PC is on. You can close this window.' -ForegroundColor Green
+    Write-Host 'Done. Vestigo PC Game Tool now follows along by itself while this PC is on. You can close this window.' -ForegroundColor Green
   } elseif ($had) { Start-Helper } else { Remove-Helper }
 } catch {
   Write-Warning $_.Exception.Message

@@ -141,7 +141,7 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
-// ---------- GOG, Epic and every other PC game: a small helper on the PC (public/helper/windows.ps1, launchers.py on Linux) ----------
+// ---------- GOG, Epic and every other PC game: Vestigo PC Game Tool (public/helper/windows.ps1, launchers.py on Linux) ----------
 
 /** The line to paste on the PC, and the wait until that PC has sent something. */
 function pcSheet(info, { done = rerender } = {}) {
@@ -152,20 +152,20 @@ function pcSheet(info, { done = rerender } = {}) {
       name: 'Windows', script: 'windows.ps1',
       steps: [`Open this page on the PC you play on, so you can copy the line below.${info.id === 'epic' ? ' For the hours you already have, connect Epic in GOG Galaxy first, under Settings, then Integrations.' : ''}`,
         'Open the Start menu, type <b>PowerShell</b> and open <b>Windows PowerShell</b>.', 'Paste this line there and press Enter.'],
-      what: `One small program that notices when a game is running and sends ${BRAND.name} its name, its store, and when it started and ended. Your Steam and Xbox hours still come from those accounts. If GOG Galaxy is there, it also sends the hours Galaxy has kept for GOG and Epic. It opens no game, signs in nowhere, listens to nobody and needs no administrator. Windows makes it on your PC from a script you can read.`,
+      what: `Vestigo PC Game Tool: one small program that notices when a game is running and sends ${BRAND.name} its name, its store, and when it started and ended. Your Steam and Xbox hours still come from those accounts. If GOG Galaxy is there, it also sends the hours Galaxy has kept for GOG and Epic. It opens no game, signs in nowhere, listens to nobody and needs no administrator. Windows makes it on your PC from a script you can read.`,
     },
     linux: {
       name: 'Linux or Steam Deck', script: 'launchers.py',
       steps: ['Open this page on the computer where you play with Heroic, Lutris or Prism Launcher, so you can copy the line below. On a Steam Deck, switch to Desktop Mode first.',
         'Open a terminal. On a Steam Deck it is called <b>Konsole</b>.', 'Paste this line there and press Enter.'],
-      what: `A short script that looks at the hours Heroic, Lutris and Prism Launcher keep, every ten minutes, and sends ${BRAND.name} the name, minutes and last play of those games. Steam’s games stay out. It signs in nowhere, listens to nobody and needs no root.`,
+      what: `Vestigo PC Game Tool: a short script that looks at the hours Heroic, Lutris and Prism Launcher keep, every ten minutes, and sends ${BRAND.name} the name, minutes and last play of those games. Steam’s games stay out. It signs in nowhere, listens to nobody and needs no root.`,
     },
   };
   let on = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'windows';
   const what = () => `${SYSTEMS[on].what} <a class="link" href="/helper/${SYSTEMS[on].script}" target="_blank" rel="noopener">Read the script</a>. Every message is signed, and the key itself never crosses your network. To take it off, open this account and disconnect the PC.`;
   const steps = () => SYSTEMS[on].steps.map((x) => `<li>${x}</li>`).join('');
   modal({
-    title: 'Set up your PC',
+    title: 'Set up Vestigo PC Game Tool',
     body: `<div class="seg" role="group" aria-label="What the PC runs" style="margin-bottom:14px">${Object.entries(SYSTEMS).map(([k, x]) => `<button type="button" data-system="${k}" aria-pressed="${k === on}"${k === on ? ' class="on"' : ''}>${x.name}</button>`).join('')}</div>
       <ol class="acc-steps" id="pc-steps" style="margin:0">${steps()}</ol>
       <pre class="code" id="pc-line" tabindex="0" aria-label="The line to paste" style="white-space:pre-wrap;word-break:break-all;margin:12px 0">Making the line…</pre>
@@ -247,7 +247,7 @@ async function listPcs(at, info, close) {
   at.querySelector('#pc-add').addEventListener('click', () => { close(); pcSheet(info); });
   for (const b of at.querySelectorAll('[data-pc-off]')) b.addEventListener('click', async () => {
     b.disabled = true;
-    try { await api(`/tokens/${b.dataset.pcOff}`, { method: 'DELETE' }); toast('Disconnected. The helper removes itself from that PC within ten minutes.'); await listPcs(at, info, close); } catch (e) { b.disabled = false; fail(e); }
+    try { await api(`/tokens/${b.dataset.pcOff}`, { method: 'DELETE' }); toast('Disconnected. Vestigo PC Game Tool removes itself from that PC within ten minutes.'); await listPcs(at, info, close); } catch (e) { b.disabled = false; fail(e); }
   });
 }
 

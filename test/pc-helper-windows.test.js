@@ -32,12 +32,12 @@ const ps = (line, shell = 'powershell.exe') => run(shell, ['-NoProfile', '-Execu
 
 describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
   let app; let db; let base; let front; let api; let token; let galaxy; let root; const seen = []; const started = []; let mode = 'pass';
-  const exe = () => path.join(home, 'VestigoHelper.exe');
+  const exe = () => path.join(home, 'VestigoPCGameTool.exe');
   let sums; const line = (key, folder) => PC_LINE.windows({ at: base, key, sums, folder });
-  const pids = async () => (await ps("(Get-Process VestigoHelper -ErrorAction SilentlyContinue).Id -join ','")).split(',').filter(Boolean).map(Number);
-  const stopHelper = async () => { await ps("Stop-ScheduledTask 'Vestigo helper'"); await until('it stops', async () => !(await pids()).length); };
+  const pids = async () => (await ps("(Get-Process VestigoPCGameTool -ErrorAction SilentlyContinue).Id -join ','")).split(',').filter(Boolean).map(Number);
+  const stopHelper = async () => { await ps("Stop-ScheduledTask 'Vestigo PC Game Tool'"); await until('it stops', async () => !(await pids()).length); };
   // (Windows leaves a start out while it still counts the one just stopped as running)
-  const startHelper = () => until('it starts', async () => { await ps("Start-ScheduledTask 'Vestigo helper'"); await sleep(500); return (await pids()).length === 1; });
+  const startHelper = () => until('it starts', async () => { await ps("Start-ScheduledTask 'Vestigo PC Game Tool'"); await sleep(500); return (await pids()).length === 1; });
   const games = () => db.prepare('SELECT title, platform, playtime_min FROM entries ORDER BY id').all().map((x) => Object.values(x));
   const plays = (title) => db.prepare("SELECT s.started_at a, s.ended_at b, s.minutes m, s.confidence c, s.device d, e.platform p FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = ? COLLATE NOCASE AND s.kind = 'play' ORDER BY s.started_at").all(title);
   const open = (title) => db.prepare('SELECT 1 FROM presence WHERE title = ? COLLATE NOCASE AND ended_at IS NULL').get(title);
@@ -52,7 +52,7 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
   const reg = (key, values) => Promise.all(Object.entries(values).map(([n, v]) => run('reg.exe', ['add', `HKCU\\${key}`, '/v', n, '/t', 'REG_SZ', '/d', v, '/f'])));
 
   before(async () => {
-    home = path.join(process.env.LOCALAPPDATA, 'Vestigo', 'pc-helper');
+    home = path.join(process.env.LOCALAPPDATA, 'Vestigo', 'pc-game-tool');
     root = path.join(process.env.SystemDrive + '\\', 'VestigoTest'); fs.rmSync(root, { recursive: true, force: true });
     const storage = path.join(process.env.ProgramData, 'GOG.com', 'Galaxy', 'storage'); fs.mkdirSync(storage, { recursive: true });
     const file = path.join(storage, 'galaxy-2.0.db'); for (const end of ['', '-wal', '-shm']) fs.rmSync(file + end, { force: true });
@@ -141,7 +141,7 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.match(await ps(`(Get-Process -Id ${pid}).Modules.FileName -join "\`n"`), /clr/i);
     const loaded = (await ps(`(Get-Process -Id ${pid}).Modules.FileName -join "\`n"`)).split(/\r?\n/).filter((x) => x && !/^c:\\windows\\/i.test(x) && x.toLowerCase() !== exe().toLowerCase());
     assert.deepEqual(loaded, [], 'only Windows’ own libraries');
-    assert.match(await ps(`(Get-ScheduledTask 'Vestigo helper').Principal.RunLevel`), /Limited/);
+    assert.match(await ps(`(Get-ScheduledTask 'Vestigo PC Game Tool').Principal.RunLevel`), /Limited/);
     console.log('who may open its folder:', await run('icacls.exe', [home]));
   });
 
@@ -209,6 +209,6 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     for (const t of await api('GET', '/tokens')) if (t.scope === 'helper') await api('DELETE', `/tokens/${t.id}`);
     await until('it is gone', () => !fs.existsSync(home), 90);
     assert.deepEqual(await pids(), []);
-    assert.equal(await ps("@(Get-ScheduledTask -TaskName 'Vestigo helper' -ErrorAction SilentlyContinue).Count"), '0');
+    assert.equal(await ps("@(Get-ScheduledTask -TaskName 'Vestigo PC Game Tool' -ErrorAction SilentlyContinue).Count"), '0');
   });
 });

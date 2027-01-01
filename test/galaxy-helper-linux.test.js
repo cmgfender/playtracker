@@ -28,7 +28,7 @@ describe('the helper for Heroic and Lutris', { skip: python ? false : 'needs Lin
     p.on('close', (code) => done({ code, out: out.trim() })); p.stdin.end(input ?? '');
   });
   const code = fs.readFileSync(new URL('../public/helper/launchers.py', import.meta.url), 'utf8');
-  const folder = () => path.join(home, '.local/share/vestigo/launcher-helper');
+  const folder = () => path.join(home, '.local/share/vestigo/pc-game-tool');
   const setUp = (k = key, at = base) => { put('down/x', code); return run(['-I', path.join(home, 'down/x'), at, k].filter((x) => x != null)); }; // (as the pasted line does)
   const look = () => run([path.join(folder(), 'launchers.py'), '--run']);
   const last = () => fs.readFileSync(path.join(folder(), 'last-run.txt'), 'utf8');
@@ -78,8 +78,8 @@ describe('the helper for Heroic and Lutris', { skip: python ? false : 'needs Lin
     assert.match(db.prepare("SELECT name FROM api_tokens WHERE scope = 'helper'").get().name, /^Heroic, Lutris and Prism Launcher on ./);
     assert.equal(fs.statSync(path.join(folder(), 'settings.json')).mode & 0o777, 0o600, 'only this user reads the key');
     assert.equal(fs.readFileSync(path.join(folder(), 'launchers.py'), 'utf8'), code);
-    assert.match(fs.readFileSync(calls, 'utf8'), /--user enable --now vestigo-launchers\.timer/);
-    assert.match(fs.readFileSync(path.join(home, '.config/systemd/user/vestigo-launchers.service'), 'utf8'), /^ExecStart="\/.*python3.*" -I ".*launchers\.py" --run$/m);
+    assert.match(fs.readFileSync(calls, 'utf8'), /--user enable --now vestigo-pc-game-tool\.timer/);
+    assert.match(fs.readFileSync(path.join(home, '.config/systemd/user/vestigo-pc-game-tool.service'), 'utf8'), /^ExecStart="\/.*python3.*" -I ".*launchers\.py" --run$/m);
   });
   test('follows along; a damaged file, a locked database or a server that is down changes nothing', async () => {
     await look(); assert.match(last(), /Sent\./);
@@ -110,7 +110,7 @@ describe('the helper for Heroic and Lutris', { skip: python ? false : 'needs Lin
     for (const t of db.prepare("SELECT id FROM api_tokens WHERE scope = 'helper'").all()) await api('DELETE', `/tokens/${t.id}`);
     await look();
     assert.ok(!fs.existsSync(folder())); assert.deepEqual(fs.readdirSync(path.join(home, '.config/systemd/user')), []);
-    assert.match(fs.readFileSync(calls, 'utf8'), /disable vestigo-launchers\.timer/);
+    assert.match(fs.readFileSync(calls, 'utf8'), /disable vestigo-pc-game-tool\.timer/);
   });
   test('without systemd it uses cron, and leaves the other lines alone', async () => {
     put('bin/systemctl', '#!/bin/sh\nexit 1\n'); put('tab', '0 5 * * * backup\n');
