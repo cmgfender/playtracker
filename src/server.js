@@ -440,6 +440,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // a name refused by hostAllowed (only checked while there is no password: a cookie never
   // reaches a rebound name, so a password already stops the attack); each is logged once
   const refusedHosts = new Set();
+  /** An answer the helper on a PC can tell is Vestigo's own. */
+  const answerPc = (req, res, pc, status, data) => {
+    const text = JSON.stringify(data);
+    res.setHeader('X-Vestigo-Signature', auth.signPc(pc, status, text));
+    return sendJson(req, res, status, new JsonText(text));
+  };
   const refuseHost = (req, res, json) => {
     const host = hostName(req.headers.host);
     const name = envSource('ALLOWED_HOSTS') || `${BRAND.envPrefixes[0]}ALLOWED_HOSTS`;
@@ -543,14 +549,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const who = grant?.who || auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) {
       await discardRejectedUpload(req, res);
-      // (said apart from a password asked for: only then does the helper on the PC remove itself)
-      if (who.via === 'token' && pathname === HELPER_PATH) return sendJson(req, res, 401, { error: 'This PC was disconnected in Vestigo', details: { code: 'key_ended' } });
+      // (a signed "no": only then does the helper on the PC remove itself)
+      if (who.pc && pathname === HELPER_PATH) return answerPc(req, res, who.pc, 410, { error: 'This PC was disconnected in Vestigo', details: { code: 'key_ended' } });
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
-    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for the GOG and Epic helper only' });
+    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for Vestigo PC Game Tool only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our
@@ -594,6 +600,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
         // big bodies only where they belong (imports), and never before authentication
         const buf = await readBody(req, m.route.doc.bigBody ? 256 * 1024 * 1024 : m.route.doc.public ? 64 * 1024 : 4 * 1024 * 1024);
+        if (who.pc && !auth.acceptPc(who.pc, buf)) throw new HttpError(401, 'This message was changed on its way, or came a second time.');
         ctx.rawBuffer = buf; // binary uploads (ZIP exports)
         const raw = m.route.doc.binary ? '' : buf.toString('utf8');
         ctx.rawBody = raw;
@@ -619,7 +626,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (req.method === 'GET') roomFor(db, pathname);
       const out = await m.route.handler(ctx);
       if (req.method !== 'GET') flushRollups(db);
-      if (!sent) sendJson(req, res, 200, out ?? { ok: true });
+      if (!sent && who.pc) answerPc(req, res, who.pc, 200, out);
+      else if (!sent) sendJson(req, res, 200, out ?? { ok: true });
       const ms = Date.now() - t;
       if (req.method === 'GET' && !sent) prepare.note(pathname + url.search, ms);
       if (ms > 3000) {

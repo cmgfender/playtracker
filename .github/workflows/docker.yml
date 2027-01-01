@@ -82,9 +82,9 @@ jobs:
       - run: node --version
       - run: npm test
 
-  # The GOG Galaxy helper (public/helper/galaxy.ps1) with what every Windows PC has: PowerShell 5.1,
-  # Windows' own SQLite and the Task Scheduler.
-  galaxy-helper:
+  # The helper for Windows (public/helper/windows.ps1) with what every Windows PC has: PowerShell 5.1,
+  # Windows' own compiler, SQLite and Task Scheduler.
+  pc-helper:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -92,11 +92,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: node --test test/galaxy-helper-script.test.js
-      # (the line pasted into PowerShell 7 instead)
-      - run: node --test test/galaxy-helper-script.test.js
-        env:
-          VESTIGO_PWSH: pwsh
+      - run: node --test --test-force-exit test/pc-helper-windows.test.js
 
   # ESLint's recommended rules over every script, and TypeScript over the files marked // @ts-check.
   # Installed for the check only: the app itself has no dependencies.

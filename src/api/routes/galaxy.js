@@ -1,44 +1,69 @@
-// GOG and Epic through the launcher on a PC: the key the helper there uses, what it sends, and how it is doing.
+// GOG, Epic and every other PC game through the helper on a PC: the key it uses, what it sends, and how it is doing.
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { HttpError } from '../../util.js';
-import { galaxyReport, helperAccounts } from '../../services/galaxyhelper.js';
+import { HELPED, galaxyReport, galaxySame, helperAccounts } from '../../services/galaxyhelper.js';
+import { onPc, watched } from '../../services/pcgames.js';
 
-/** What a PC's helper reads, for its name in the list of PCs. */
-const sourceOf = (body) => (Array.isArray(body.games) ? ['Heroic', 'Lutris'].filter((x) => !Array.isArray(body.from) || body.from.includes(x)).join(' and ') || 'Heroic' : 'GOG Galaxy');
+const CLOCK_OFF = 2 * 60_000; // a PC's clock may differ this much before its times are put right
+
+/** The SHA-256 of each helper's script, so the line pasted on a PC runs that script and no other. */
+const sumOf = (file) => createHash('sha256').update(fs.readFileSync(new URL(`../../../public/helper/${file}`, import.meta.url))).digest('hex');
+
+/** What a helper reads, for its PC's name in the list. */
+const sourceOf = (body) => (Array.isArray(body.games) ? ['Heroic', 'Lutris', 'Prism Launcher'].filter((x) => !Array.isArray(body.from) || body.from.includes(x)).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'Heroic' : 'GOG Galaxy');
 
 /** Registers this file's routes on r. */
 export function register(r, app, ctx) {
   const { db, auth, sync } = ctx;
   let notConnected = {}; // what the last PC that sent something has for a store not connected here
+  const unseen = new Set(); // games seen running while "PC games" was not connected
+  const live = new Map(); // what each PC says it is playing
+  sync.pcNow = (account, now) => (live.size ? onPc(live, account, now) : null);
 
   const status = () => {
     const accounts = helperAccounts(db);
     return {
       pcs: db.prepare("SELECT id, name, created_at, last_used_at FROM api_tokens WHERE scope = 'helper' ORDER BY id").all(),
       accounts: accounts.map((a) => ({ id: a.id, platform: a.platform, last_sync_at: a.last_sync_at })),
-      not_connected: Object.fromEntries(Object.entries(notConnected).filter(([p, n]) => n > 0 && !accounts.some((a) => a.platform === p))),
+      not_connected: Object.fromEntries(Object.entries({ ...notConnected, pcgames: Math.max(unseen.size, notConnected.pcgames || 0) }).filter(([p, n]) => n > 0 && !accounts.some((a) => a.platform === p))),
     };
   };
-  const STATUS = '{ pcs: [{ id, name, created_at, last_used_at }], accounts: [{ id, platform, last_sync_at }], not_connected: { epic?: games } }';
-  r.get('/api/v1/galaxy', status, { summary: 'GOG and Epic through the launchers on your PCs: the PCs that send, and when each account last heard from one', returns: STATUS });
+  const STATUS = '{ pcs: [{ id, name, created_at, last_used_at }], accounts: [{ id, platform, last_sync_at }], not_connected: { epic?: games, pcgames?: games } }';
+  r.get('/api/v1/galaxy', status, { summary: 'GOG, Epic and other PC games through Vestigo PC Game Tool: the PCs that send, and when each account last heard from one', returns: STATUS });
 
   r.post('/api/v1/galaxy/keys', () => {
     if (app.runtime === 'ios') throw new HttpError(400, 'A PC can’t reach a library that is kept on the iPhone. This needs a Vestigo server.');
-    if (!helperAccounts(db).length) throw new HttpError(409, 'Connect GOG or Epic first.');
+    if (!helperAccounts(db).length) throw new HttpError(409, 'Connect GOG, Epic or PC games first.');
     // (a line nobody pasted within a day is no PC)
     db.prepare("DELETE FROM api_tokens WHERE scope = 'helper' AND last_used_at IS NULL AND created_at < ?").run(Date.now() - 86_400_000);
-    return auth.createHelperToken();
-  }, { summary: 'A key for the GOG and Epic helper on one PC (shown once). It can send play time of GOG and Epic games and nothing else', returns: '{ id, token, scope: helper }' });
+    return { ...auth.createHelperToken(), sums: { windows: sumOf('windows.ps1'), linux: sumOf('launchers.py') } };
+  }, { summary: 'A key for Vestigo PC Game Tool on one PC (shown once). It signs the play time that PC sends, and opens nothing else', returns: '{ id, token, scope: helper, sums: { windows, linux } (the SHA-256 of each script) }' });
 
   r.post('/api/v1/galaxy/report', async (c) => {
-    const key = c.auth?.scope === 'helper' ? c.auth.token_id : 0;
-    const res = await galaxyReport({ db, sync }, c.body, key);
-    notConnected = res.not_connected;
-    const pc = typeof c.body.pc === 'string' ? c.body.pc.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40) : '';
-    if (key && pc) db.prepare('UPDATE api_tokens SET name = ?1 WHERE id = ?2 AND name IS NOT ?1').run(`${sourceOf(c.body)} on ${pc}`, key);
-    return res;
+    const { body } = c; const key = c.auth?.scope === 'helper' ? c.auth.token_id : 0;
+    const out = { ok: true, accounts: [], not_connected: {} };
+    // (what was seen goes first: the minutes a launcher's record brings then get their real start and end)
+    let seen = null;
+    if (body.watch && typeof body.watch === 'object') {
+      const off = typeof body.now === 'number' && Number.isFinite(body.now) ? Date.now() - body.now : 0;
+      const { account, missing } = await watched({ db, sync }, body.watch, { key, skew: Math.abs(off) > CLOCK_OFF ? off : 0, live });
+      if (account) { seen = account; unseen.clear(); } else for (const t of missing) if (unseen.size < 1000) unseen.add(t);
+    }
+    // (a PC that only watched has no record of a launcher in its message)
+    // (an account connected since has seen nothing yet: the PC is asked for the whole list again)
+    if (body.same === true) out.send_all = galaxySame({ db, sync }, key) || undefined;
+    else if (!body.watch || body.times !== undefined || body.games !== undefined) {
+      Object.assign(out, await galaxyReport({ db, sync }, body, key));
+      notConnected = out.not_connected;
+    }
+    if (seen) out.accounts.push(seen);
+    const pc = typeof body.pc === 'string' ? body.pc.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40) : '';
+    if (key && pc) db.prepare('UPDATE api_tokens SET name = ?1 WHERE id = ?2 AND name IS NOT ?1').run(body.watch ? pc : `${sourceOf(body)} on ${pc}`, key);
+    return out;
   }, {
-    summary: 'What the helper read on a PC: play of GOG and Epic games, and nothing of other stores. From GOG Galaxy (times, played, names, extras), or from Heroic and Lutris (from, games). New minutes become sessions of the GOG and the Epic account',
-    body: '{ pc?, times: [{ user, key: "gog_<id>" | "epic_<id>", minutes }], played: [{ user, key, at: "YYYY-MM-DD HH:MM:SS" (UTC) }], names: [{ user?, key, type: title|originalTitle, value: JSON text }], extras: [{ key }] } | { pc?, from?: ["Heroic", "Lutris"], games: [{ key, title, minutes, first?, last? (when it ended) }] }',
-    returns: '{ ok, accounts: [{ platform, games, new_minutes?, paused? }], not_connected: { epic?: games } }; 401 with details.code key_ended when the key was turned off, so the helper removes itself',
+    summary: `What Vestigo PC Game Tool read or saw on a PC, for the accounts ${HELPED.join(', ')}. From GOG Galaxy (times, played, names, extras; same: true when nothing changed), from Heroic and Lutris (from, games), and the games it saw running (watch). New minutes become sessions`,
+    body: '{ pc?, now? (the PC’s clock, ms), times: [{ user, key: "gog_<id>" | "epic_<id>", minutes }], played: [{ user, key, at: "YYYY-MM-DD HH:MM:SS" (UTC) }], names: [{ user?, key, type: title|originalTitle, value: JSON text }], extras: [{ key }], watch?: { sessions: [{ store, game?, title, start, end, galaxy? }], playing: [{ store, game?, title, start, galaxy? }], steam_user? } } | { pc?, from?: ["Heroic", "Lutris"], games: [{ key, title, minutes, first?, last? (when it ended) }] }',
+    returns: '{ ok, accounts: [{ platform, games, new_minutes?, paused? }], not_connected: { epic?: games }, send_all? }. Its message is signed (see auth.js) and so is its answer; 410 with details.code key_ended, signed, when its key was turned off, so the tool removes itself',
   });
 }

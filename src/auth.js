@@ -12,9 +12,13 @@ export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays':
 const MCP_GUIDE = 'https://github.com/cmgfender/playtracker#connect-an-assistant-mcp';
 /** What an MCP key may do, by its scope (api/mcp.js). */
 export const MCP_SCOPES = { mcp: 'read', 'mcp-write': 'read and change' };
-/** The one address the key of a PC's GOG and Epic helper opens. */
+/** The one address the key of a PC's helper opens. */
 export const HELPER_PATH = '/api/v1/galaxy/report';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const mac = (key, ...parts) => crypto.createHmac('sha256', key).update(['v1', ...parts].join('\n')).digest('hex');
+/** Where the PCs' signing keys are kept, as { id: { k, n, at } }: k the key, n the last message's number. */
+const PC_KEYS = 'pc_helpers';
+const PC_KEEP = 180 * 86_400_000;
 
 export function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -111,11 +115,49 @@ export class Auth {
     return { id: Number(r.lastInsertRowid), token, scope: 'home' };
   }
 
-  // The key of the GOG and Epic helper on a PC (api/routes/galaxy.js): it sends play time and can do and read
-  // nothing else. Under a word of its own, as Home Assistant's is.
+  // The key of the helper on a PC (api/routes/galaxy.js): it sends play time and can do and read nothing else.
+  // It never travels after it was pasted there. The PC signs each message with the key's hash and numbers it, and
+  // the answer comes signed the same way, so on a network without https nobody can read the key, change a
+  // message, send one again or answer in Vestigo's place:
+  //   Authorization: Vestigo1 <id>:<number>:<sha256 of the body>:<HMAC-SHA256 of "v1\nPOST\n<path>\n<number>\n<sha256 of the body>">
+  // A key that was ended is remembered for a while, so the helper can be told so in a signed answer too.
+  pcKeys() {
+    try { return JSON.parse(String(this.db.prepare('SELECT value FROM settings WHERE key = ?').get(PC_KEYS)?.value || '{}')) || {}; } catch { return {}; }
+  }
+
+  savePcKeys(keys) {
+    unmemoized(this.db, this.db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(PC_KEYS, JSON.stringify(keys)));
+  }
+
+  identifyPc(header) {
+    const [, id, n, body, given] = /^Vestigo1\s+([0-9a-f]{16}):(\d{1,15}):([0-9a-f]{64}):([0-9a-f]{64})$/.exec(header) || [];
+    const key = id && Object.hasOwn(this.pcKeys(), id) ? this.pcKeys()[id].k : null;
+    if (!key || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(mac(key, 'POST', HELPER_PATH, n, body)))) return { ok: false, via: 'token' };
+    const pc = { id, key, n: Number(n), body };
+    const row = this.db.prepare('SELECT id FROM api_tokens WHERE token_hash = ?').get(`helper:${key}`);
+    return row ? { ok: true, via: 'token', scope: 'helper', token_id: row.id, pc } : { ok: false, via: 'token', pc };
+  }
+
+  /** Is this the body that was signed, in a message not seen before? Counts it when so. */
+  acceptPc(pc, body) {
+    const keys = this.pcKeys();
+    if (sha(body) !== pc.body || !(pc.n > (keys[pc.id]?.n ?? Infinity))) return false;
+    this.savePcKeys({ ...keys, [pc.id]: { ...keys[pc.id], n: pc.n, at: Date.now() } });
+    unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?').run(Date.now(), `helper:${pc.key}`));
+    return true;
+  }
+
+  /** The signature of an answer to one message. */
+  signPc(pc, status, text) {
+    return mac(pc.key, 'answer', pc.n, status, sha(text));
+  }
+
   createHelperToken(name) {
     const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
-    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'GOG and Epic helper on a PC').slice(0, 80), `helper:${sha(token)}`, token.slice(0, 7), Date.now(), 'helper');
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'Helper on a PC').slice(0, 80), `helper:${sha(token)}`, token.slice(0, 7), Date.now(), 'helper');
+    const live = new Set(this.db.prepare("SELECT token_hash FROM api_tokens WHERE scope = 'helper'").all().map((t) => t.token_hash));
+    const kept = Object.entries(this.pcKeys()).filter(([, x]) => live.has(`helper:${x.k}`) || (x.n && x.at > Date.now() - PC_KEEP));
+    this.savePcKeys({ ...Object.fromEntries(kept), [sha(`id:${sha(token)}`).slice(0, 16)]: { k: sha(token), n: 0, at: Date.now() } });
     return { id: Number(r.lastInsertRowid), token, scope: 'helper' };
   }
 
@@ -172,18 +214,18 @@ export class Auth {
   /** Returns { ok, via } for a request. */
   identify(req, cookies, url) {
     const header = req.headers.authorization || '';
+    if (/^Vestigo1\b/.test(header)) return this.identifyPc(header);
     const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'] || url.searchParams.get('api_key');
     if (bearer) {
       const hash = sha(String(bearer).trim());
-      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash IN (?, ?, ?)').get(hash, `home:${hash}`, `helper:${hash}`);
+      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash IN (?, ?)').get(hash, `home:${hash}`);
       if (row) {
         // (a dashboard widget polling with a token must not void the cached stats on every call)
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
         return { ok: true, via: 'token', scope: row.scope || 'full', token_id: row.id };
       }
       // Home Assistant's key that you ended is refused without a password too: it then asks to be let in again.
-      // (and a PC's, whose helper then removes itself)
-      if (this.enabled() || url.pathname.includes('/api/v1/homeassistant/') || url.pathname.endsWith(HELPER_PATH)) return { ok: false, via: 'token' };
+      if (this.enabled() || url.pathname.includes('/api/v1/homeassistant/')) return { ok: false, via: 'token' };
     }
     if (!this.enabled()) return { ok: true, via: 'open' };
     const c = cookies[BRAND.cookie];

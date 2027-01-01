@@ -1,6 +1,6 @@
-// What the helper on a PC sends, turned into reports for the GOG and the Epic account (providers/galaxy.js):
-// from GOG Galaxy on Windows (public/helper/galaxy.ps1), or from Heroic and Lutris on Linux
-// (public/helper/launchers.py). The first copies a few columns of Galaxy's database; who played, which entries
+// The totals the helper on a PC sends, turned into reports for its accounts (providers/galaxy.js): from GOG Galaxy
+// on Windows (public/helper/windows.ps1), or from Heroic and Lutris on Linux (public/helper/launchers.py).
+// Play the Windows helper saw for itself is read in pcgames.js. The first copies a few columns of Galaxy's database; who played, which entries
 // are extras and what each game is called is worked out here, by the same reading as a database chosen by hand
 // (galaxy.js). Every source names a game by the store's own id, and the highest total of a game counts.
 import { createHash } from 'node:crypto';
@@ -12,12 +12,15 @@ import { parseAccount } from './sync.js';
 import { normalizeTitle } from './titles.js';
 
 const MIN = 60_000;
-export const STORES = ['gog', 'epic'];
+/** The accounts a PC's helper feeds: a store's own, and every other PC game in one. */
+export const HELPED = ['gog', 'epic', 'pcgames'];
+const IN_HELPED = HELPED.map((p) => `'${p}'`).join(', ');
+const STORES = ['gog', 'epic'];
 const MOST_ROWS = 60_000;
 // "the helper looks every ten minutes": a total that grew between two looks this close grew just now
 const CLOSE_MS = 25 * MIN;
 
-export const helperAccounts = (db) => db.prepare("SELECT * FROM accounts WHERE platform IN ('gog', 'epic') ORDER BY id").all().map(parseAccount);
+export const helperAccounts = (db) => db.prepare(`SELECT * FROM accounts WHERE platform IN (${IN_HELPED}) ORDER BY id`).all().map(parseAccount);
 
 /** The sent tables, as galaxy.js asks an open database for them. */
 function tables(body) {
@@ -69,7 +72,7 @@ function launcherRows(list) {
   const rows = []; const had = new Set();
   const at = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : undefined);
   for (const g of list) {
-    if (!g || typeof g !== 'object' || typeof g.key !== 'string' || g.key.length > 200 || !/^(?:gog|epic)_./.test(g.key) || typeof g.title !== 'string' || !g.title.trim() || had.has(g.key)) continue;
+    if (!g || typeof g !== 'object' || typeof g.key !== 'string' || g.key.length > 200 || !/^(?:gog|epic|pcgames)_./.test(g.key) || typeof g.title !== 'string' || !g.title.trim() || had.has(g.key)) continue;
     const minutes = Number(g.minutes ?? NaN);
     if (!(minutes >= 0 && minutes <= MAX_ROW_MINUTES)) continue;
     had.add(g.key);
@@ -104,15 +107,34 @@ function sameGames(db, accountId, games) {
   });
 }
 
+/** Accounts that count a game themselves when it runs outside the big stores' own launchers. */
+const COUNT_THEMSELVES = ['gamevault', 'drop', 'itch', 'romm', 'gog', 'epic'];
+export const countedElsewhere = (db, title, platforms = COUNT_THEMSELVES) => !!db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
+  WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.platform IN (SELECT value FROM json_each(?)) LIMIT 1`).get(normalizeTitle(title), JSON.stringify(platforms));
+
+/** The launcher's record on this PC has not changed: the next play began after this look. True when an account never got the record. */
+export function galaxySame({ db, sync }, key, now = Date.now()) {
+  let fresh = false;
+  for (const a of helperAccounts(db)) {
+    if (!STORES.includes(a.platform) || !a.enabled) continue;
+    if (!a.state?.galaxy?.seen?.[key]) { fresh = true; continue; }
+    sync.noNews(a.id, now);
+    unmemoized(db, db.prepare("UPDATE accounts SET state = json_set(state, '$.galaxy.seen.' || ?, json(?)) WHERE id = ?").run(JSON.stringify(String(key)), JSON.stringify({ ...a.state.galaxy.seen[key], at: now }), a.id));
+  }
+  return fresh;
+}
+
 /** One message from a PC. `key`: the helper's key that sent it, by its number (0: sent by hand with another token). */
 export async function galaxyReport({ db, sync }, body, key = 0) {
   const now = Date.now();
-  const accounts = helperAccounts(db);
   const launchers = Array.isArray(body.games);
+  const stores = launchers ? HELPED : STORES;
+  const connected = helperAccounts(db);
+  const accounts = connected.filter((a) => stores.includes(a.platform));
   const known = accounts.map((a) => a.state?.galaxy_user).find(Boolean) || null;
   const read = launchers ? launcherRows(body.games) : galaxy(tables(body), known);
   if (known && read.person && read.person !== known) throw new HttpError(409, 'GOG Galaxy on this PC is signed in as somebody else than before. Nothing was changed. To track this person instead, disconnect GOG in Vestigo and connect it again.', { code: 'other_person' });
-  const found = Object.fromEntries(STORES.map((s) => [s, read.rows.filter((r) => r.platform === s)]));
+  const found = Object.fromEntries(stores.map((s) => [s, read.rows.filter((r) => r.platform === s && !(s === 'pcgames' && countedElsewhere(db, r.title)))]));
   const time = (v) => (v ? Date.parse(v) : null);
   const out = [];
   for (const a of accounts) {
@@ -144,6 +166,6 @@ export async function galaxyReport({ db, sync }, body, key = 0) {
     }
   }
   // what the PC has for a store that is not connected here (counted, not kept)
-  const other = Object.fromEntries(STORES.filter((s) => !accounts.some((a) => a.platform === s)).map((s) => [s, found[s].length]));
+  const other = Object.fromEntries(stores.filter((s) => !accounts.some((a) => a.platform === s)).map((s) => [s, found[s].length]));
   return { ok: true, accounts: out, not_connected: other };
 }
