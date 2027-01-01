@@ -56,7 +56,7 @@ export function mapCard(f) {
   if (!map) return '';
   const by = new Map(f.items.map((it) => [it.key, it]));
   const tile = (c, o = {}) => seriesTile(by.get(c.key), f, { label: c.label, ...o });
-  const head = (r) => `<div class="sp-rh"><b>${esc(r.name)}</b><span class="sp-n">${r.played} of ${r.total}</span><span class="nt">${esc(r.note)}</span></div>`;
+  const head = (r) => `<div class="sp-rh"><b>${r.series ? `<a class="link-plain" href="/legend/series/${encodeURIComponent(r.series)}" data-link>${esc(r.name)}</a>` : esc(r.name)}</b><span class="sp-n">${r.played} of ${r.total}</span><span class="nt">${esc(r.note)}</span></div>`;
   const row = (r, more = '') => `<div class="sp-row${more}${r.role ? ` r-${r.role}` : ''}${r.played ? ' on' : ''}">${head(r)}<ol class="sp-cells">${r.cells.map((c) => `<li>${tile(c)}</li>`).join('')}</ol></div>`;
   let body;
   if (map.kind === 'numbers') {
@@ -106,12 +106,18 @@ const WHY = {
   finish: (p, it, f) => ['Not marked finished', `You played it for ${hours(p.minutes)}${f.mainline?.total > 1 ? ', and every other main game too' : ''}.`],
 };
 
+// the same on a studio's page (studio.js), whose games are no series
+const STUDIO_WHY = {
+  order: () => ['Next by release', 'The next of its best-known games you have not played.'],
+  finish: (p) => ['Not marked finished', `You played it for ${hours(p.minutes)}.`],
+};
+
 /** What to play next, up to three, each saying why. */
 export function picksCard(f) {
   if (!f.picks?.length) return '';
   const by = new Map(f.items.map((it) => [it.key, it]));
   return `<section class="sp-picks n${f.picks.length}" id="sp-next" aria-label="What to play next" style="${lookVars(f)}">${f.picks.map((p) => {
-    const it = by.get(p.key); const [head, why] = WHY[p.why](p, it, f);
+    const it = by.get(p.key); const [head, why] = ((f.studio && STUDIO_WHY[p.why]) || WHY[p.why])(p, it, f);
     const as = p.play_as ? ` ${p.play_as.title === p.title || p.play_as.title.startsWith(`${p.title} (`) ? `There is a ${p.play_as.year} ${NAMED[p.play_as.kind]}.` : `Newest version: ${esc(shortTitle(p.play_as.title, f.name))} (${p.play_as.year}).`}` : '';
     const name = esc(shortTitle(p.title, f.name));
     return `<div class="card sp-pick">${seriesTile(it, f, { bare: true })}<div class="grow"><div class="eyebrow">${esc(head)}</div>
@@ -150,7 +156,11 @@ export function seriesPage(view, l, { back, standing, chart, mount }) {
     const add = e.target.closest('[data-add-game]');
     if (add) addGameModal({ title: add.dataset.addGame, note: `Played it before, or somewhere ${BRAND.name} does not see? Add it with roughly how long and when.` }).catch(() => {});
   });
-  // a long row opens on the first game of it you played
+  openRows(view);
+}
+
+/** A long row of a map opens on the first game of it you played. */
+export function openRows(view) {
   for (const box of view.querySelectorAll('.sp-cells, .sp-grid-w')) {
     const on = box.querySelector(':is(.sp-t).played');
     if (!on || box.scrollWidth <= box.clientWidth) continue;

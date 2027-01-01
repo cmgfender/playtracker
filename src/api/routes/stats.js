@@ -309,8 +309,9 @@ export function register(r, app, ctx) {
       + 'from_day?, to_day? (an era, a generation), note?, unlocks?, unlock_games?, weekly? (an era: achievements unlocked in it, the games they are in, and its hours a week), peak?: { from, to } (the years a trend was at its height) }',
   });
   r.get('/api/v1/legends/developers', () => developers(db), {
-    summary: 'Developers credited on games in your library, most played first', tag: 'stats',
-    returns: '{ items: [{ id, kind, name, games, played, minutes, from, to, top, covers }] } (use the id for /legends/developer/:id)',
+    summary: 'The studios behind the games in your library, most played first', tag: 'stats',
+    returns: '{ items: [{ id, kind, name, games, played, minutes, from, to, top, covers; a well-known studio also look: [colour, colour], home, since, mainline: { total, owned, played, finished } (its best-known games), steps (a letter for each: f finished, p played, o yours, - not), pick }], '
+      + 'others: [{ id, name, aliases, look, home, main, from, to }] (well-known studios you have no game of) } (use the id for /legends/developer/:id)',
   });
   r.get('/api/v1/legends/:kind/:id', (c) => {
     const l = legend(db, settings, c.params.kind, c.params.id);

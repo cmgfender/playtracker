@@ -6,10 +6,11 @@ import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
 import { arrow, emptyState, prose, mainGamesWords } from './shared.js';
 import { lookVars } from './franchises.js';
 import { seriesPage } from './series.js';
+import { studioPage, developersPage } from './studio.js';
 import { shows, shownStories } from '../show.js';
 
-const KIND = { series: 'Series', developer: 'Developer', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
-const KINDS = { series: 'series', developer: 'developers', maker: 'makers', generation: 'generations', trend: 'trends', genre: 'genres', platform: 'platforms' };
+const KIND = { series: 'Series', developer: 'Studio', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
+const KINDS = { series: 'series', developer: 'studios', maker: 'makers', generation: 'generations', trend: 'trends', genre: 'genres', platform: 'platforms' };
 const perWeek = (h) => `${h.toLocaleString(undefined, { maximumFractionDigits: 1 })}h a week`;
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const span = (a, b) => (a && b && a !== b ? `${a}–${b}` : a || b || '');
@@ -61,7 +62,7 @@ export async function legendsPage(view, stale) {
   const eras = l.eras.length ? `<div class="fr-grid">${l.eras.map(card).join('')}</div>`
     : `<div class="card lg-empty"><p><b>Name a stretch of your life</b>, such as college, a first job or the year in another city, and see what you played in it: the games that defined it, what was new, how it ended.</p>
         <button class="btn primary" data-era-add>${icon('plus')}Add an era</button></div>`;
-  view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div>${shows('genres') ? `<a href="/legend/developers/all" class="btn sm" data-link>Developers${arrow()}</a>` : ''}</div>
+  view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div>${c.games && !l.makers.length && shows('genres') ? `<a href="/legend/developers/all" class="btn sm" data-link>All developers${arrow()}</a>` : ''}</div>
     ${c.games ? `<a class="card lg-career" href="/legend/career/all" data-link><div class="eyebrow">Your career</div>
       <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.played ?? c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
       <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story&nbsp;${arrow()}</div></a>`
@@ -72,7 +73,7 @@ export async function legendsPage(view, stale) {
     ${l.generations.length || l.off_console ? section('generations', 'Console generations', 'What you played on each generation\'s consoles, from when you got one until most of your play moved to the next.', grid(l.generations) + offConsole(l.off_console)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
     ${shows('genres') && (l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
-    ${shows('genres') && l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}
+    ${shows('genres') && l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers'), `<a class="btn sm ghost" href="/legend/developers/all" data-link>All developers${arrow()}</a>`) : ''}
     ${l.platforms.length > 1 ? section('platforms', 'Platforms', 'Where you played', grid(l.platforms)) : ''}`;
   view.addEventListener('click', async (e) => {
     if (e.target.closest('[data-era-add]')) return eraModal();
@@ -161,45 +162,6 @@ function gameRow(g) {
     <div class="amt">${g.minutes ? hours(g.minutes) : ''}</div></a>`;
 }
 
-async function developersPage(view, stale) {
-  const { items } = await api('/legends/developers');
-  if (stale()) return;
-  setTitle('Developers');
-  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back">${icon('back')}Legends</a>
-    <div class="page-h"><div><h1>Developers</h1><p>Explore the studios behind your games. A collaboration appears under each studio that made it.</p></div></div>
-    ${items.length ? `<div class="row wrap" style="gap:10px">
-      <input type="search" id="dev-find" class="input grow" placeholder="Find a developer" aria-label="Find a developer">
-      <select class="input" style="width:auto" id="dev-sort" aria-label="Sort developers"><option value="hours">Most played</option><option value="games">Most games</option><option value="name">A to Z</option></select></div>
-      <p id="dev-count" class="small muted" role="status"></p><div id="dev-cards" class="fr-grid"></div>
-      <button class="btn sm ghost" id="dev-more" style="margin-top:12px">Show more developers</button>`
-    : '<div class="card">No developer credits yet. Open a game and check its match with IGDB. Studios appear here as soon as a game in your library has a developer.</div>'}`;
-  if (!items.length) return;
-  const find = view.querySelector('#dev-find'), sort = view.querySelector('#dev-sort');
-  const cards = view.querySelector('#dev-cards'), more = view.querySelector('#dev-more');
-  const fold = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-  let rows = [], shown = 0;
-  const page = () => {
-    const batch = rows.slice(shown, shown + 24);
-    cards.insertAdjacentHTML('beforeend', batch.map(card).join(''));
-    shown += batch.length;
-    more.hidden = shown >= rows.length;
-    view.querySelector('#dev-count').textContent = rows.length ? `Showing ${shown} of ${plural(rows.length, 'developer')}` : 'No developers match. Try a shorter name.';
-  };
-  const render = () => {
-    const q = fold(find.value);
-    rows = items.filter(c => !q || fold(c.name).includes(q));
-    if (sort.value === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
-    if (sort.value === 'games') rows.sort((a,b) => b.games - a.games);
-    shown = 0;
-    cards.replaceChildren();
-    page();
-  };
-  find.addEventListener('input', render);
-  sort.addEventListener('change', render);
-  more.addEventListener('click', page);
-  render();
-}
-
 export async function legendPage(view, kind, id, stale) {
   if (!shows('genres') && ['genre', 'maker', 'developers', 'developer'].includes(kind)) {
     setTitle('Legends');
@@ -220,9 +182,9 @@ export async function legendPage(view, kind, id, stale) {
   const SHOWN = 12;
   const what = kind === 'era' ? `${monthYear(l.window.from)} – ${era.to ? monthYear(l.window.to) : 'today'}`
     : kind === 'generation' ? l.generation.short : kind === 'trend' ? (l.peak.to ? `At its height ${l.peak.from}–${l.peak.to}` : `Since ${l.peak.from}`) : '';
-  // a series has a page of its own
-  if (kind === 'series') {
-    seriesPage(view, l, { back: `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>`, standing: standingLine(l), chart: timeChart(l, 'var(--sp-mark)'), mount: mountCharts });
+  // a series has a page of its own, and so has a studio or a maker
+  if (kind === 'series' || l.studio_detail) {
+    (kind === 'series' ? seriesPage : studioPage)(view, l, { back: `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>`, standing: standingLine(l), chart: timeChart(l, 'var(--sp-mark)'), mount: mountCharts });
     return;
   }
   view.innerHTML = `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>
@@ -242,25 +204,14 @@ export async function legendPage(view, kind, id, stale) {
     ${kind === 'era' ? eraCompare(l) : ''}
     ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${arrow()}</a></div>
       <div class="list two-col">${l.milestones.map((m) => `<div class="item"><span class="mi">${icon('trophy', 'ic-16')}</span><div class="grow"><div class="ttl">${esc(m.text)}</div><div class="sub">${esc(m.precision === 'day' ? fmtDate(dayTime(m.day), { year: 'numeric', month: 'short', day: 'numeric' }) : monthYear(m.day))}</div></div></div>`).join('')}</div></div>` : ''}
-    ${l.games.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${kind === 'era' ? 'What you played' : 'The games'}</h2>${kind === 'developer' && l.games.length > 1 ? `<select id="dev-order" class="input" style="width:auto" aria-label="Order games"><option value="minutes">Most played</option><option value="release_year">Release order</option><option value="first_day">First played</option><option value="owned">Unplayed first</option></select>` : '<span class="tiny muted">most played first</span>'}</div>
+    ${l.games.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${kind === 'era' ? 'What you played' : 'The games'}</h2><span class="tiny muted">most played first</span></div>
       <div class="list" id="lg-games">${l.games.slice(0, SHOWN).map((g) => gameRow(g)).join('')}</div>
       ${l.games.length > SHOWN ? `<button class="btn sm ghost" id="lg-more" style="margin-top:10px">Show all ${l.games.length}</button>` : ''}</div>` : ''}
     ${(l.series.length > 1 || l.platforms.length > 1) ? `<div class="grid grid-2" style="margin-top:16px">
       ${l.series.length > 1 ? `<div class="card"><div class="card-h"><h2>The series in it</h2></div><div class="list">${l.series.slice(0, 8).map((s) => `<a class="item" href="/legend/series/${encodeURIComponent(s.id)}" data-link><div class="grow"><div class="ttl ellipsis">${esc(s.name)}</div><div class="sub">${plural(s.games, 'game')}</div></div><div class="amt">${hours(s.minutes)}</div></a>`).join('')}</div></div>` : ''}
       ${l.platforms.length > 1 ? `<div class="card"><div class="card-h"><h2>Where you played it</h2></div><div class="list">${l.platforms.map((p) => `<a class="item" href="/legend/platform/${encodeURIComponent(p.platform)}" data-link>${platDot(p.platform)}<div class="grow"><div class="ttl">${esc(plat(p.platform).label)}</div><div class="sub">${plural(p.games, 'game')}</div></div><div class="amt">${p.minutes ? hours(p.minutes) : ''}</div></a>`).join('')}</div></div>` : ''}</div>` : ''}`;
   mountCharts(view);
-  let games = l.games;
-  const more = view.querySelector('#lg-more');
-  more?.addEventListener('click', () => { view.querySelector('#lg-games').innerHTML = games.map(gameRow).join(''); more.hidden = true; });
-  view.querySelector('#dev-order')?.addEventListener('change', e => {
-    const field = e.target.value;
-    games = l.games.slice();
-    if (field === 'owned') games.sort((a,b) => Number(b.state === 'owned') - Number(a.state === 'owned'));
-    if (field === 'release_year' || field === 'first_day') {
-      games.sort((a,b) => String(a[field] ?? '9999').localeCompare(String(b[field] ?? '9999')));
-    }
-    view.querySelector('#lg-games').innerHTML = (more && !more.hidden ? games.slice(0, SHOWN) : games).map(gameRow).join('');
-  });
+  view.querySelector('#lg-more')?.addEventListener('click', (e) => { view.querySelector('#lg-games').innerHTML = l.games.map((g) => gameRow(g)).join(''); e.target.remove(); });
   view.querySelector('#lg-edit')?.addEventListener('click', () => eraModal(era));
   view.querySelector('#lg-del')?.addEventListener('click', async () => {
     if (!await confirmBox('Only the era goes: your games and play stay as they are.', { ok: 'Remove', danger: true, title: `Remove the era "${era.name}"?` })) return;

@@ -442,10 +442,10 @@ export function emptyState(ic, title, text, actions = '') {
  * A series' main games in words: "2 of 8 main games played". Hours in it but none of its main games
  * (Rebirth is part of the remake trilogy, not one of Final Fantasy's 19) says so, not "0 of 19".
  */
-export function mainGamesWords(m, played = 0) {
+export function mainGamesWords(m, played = 0, noun = 'main game') {
   if (!m?.total) return '';
-  if (!m.played && !m.in_played && played > 0) return `${played === 1 ? '1 game' : `${played} games`} played, none of its ${m.total} main ones`;
-  return `${m.played} of ${m.total} main game${m.total === 1 ? '' : 's'} played`;
+  if (!m.played && !m.in_played && played > 0) return `${played === 1 ? '1 game' : `${played} games`} played, none of its ${m.total} ${noun.replace(/ game$/, '')} ones`;
+  return `${m.played} of ${m.total} ${noun}${m.total === 1 ? '' : 's'} played`;
 }
 
 // ---------- achievements ----------
