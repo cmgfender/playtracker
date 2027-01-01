@@ -11,7 +11,8 @@ import { ReportError, address, each, request } from './common.js';
 import { libraryGames } from './library.js';
 import { normalizeTitle } from '../services/titles.js';
 import { dayKey } from '../services/stats.js';
-import { fluxerLink, fluxerMessage, fluxerPost, fluxerProblem, forumTitle, needsTitle } from '../services/fluxer.js';
+import { fluxerLink, fluxerPost, fluxerProblem, fluxerSay } from '../services/fluxer.js';
+import { finishedCard, plainText } from '../services/fluxercards.js';
 
 const DAYS = 7;
 const PER_DAY = 3;
@@ -219,9 +220,6 @@ export const onceEach = (rows, trying, post) => each(rows, async (r) => {
   }
 });
 
-/** Text that Discord and Fluxer show as it is: a title is no bold, link or mention. */
-const plainText = (s) => s.replace(/[\\*_~`|>#@:[\]()<-]/g, '\\$&');
-
 export const discord = {
   id: 'discord',
   label: 'Discord',
@@ -262,18 +260,21 @@ async function hook(config, fetch) {
 const KNOWS_NONCE = 4 * 60_000; // (Fluxer knows a message's nonce for five minutes)
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
-/** Asks Fluxer something: its answer, or its refusal in plain words. */
+/** One question to Fluxer, or one message: { status, answer }, with a refusal it can explain left to the caller. */
 async function fluxerAsk(config, fetch, opts) {
   const at = fluxerLink(config.link);
   const { status, data } = await request(opts.body ? fluxerPost(at) : at.link, { name: 'Fluxer', fetch, also: [400, 403, 404], ...opts });
-  if (status < 400) return data;
-  if (needsTitle(data)) return null;
-  const problem = fluxerProblem(status, data);
-  if (data?.code === 'CONTENT_BLOCKED') throw new ReportError(capital(problem)); // (about this one game)
+  return { status, answer: data };
+}
+/** What it answered, or its refusal in plain words. */
+function fluxerSaid({ status, answer }) {
+  if (status < 400) return answer;
+  const problem = fluxerProblem(status, answer);
+  if (answer?.code === 'CONTENT_BLOCKED') throw new ReportError(capital(problem)); // (about this one game)
   throw new ReportError(problem ? capital(problem) : `Fluxer answered with an error (${status})`, problem ? { field: 'address' } : {});
 }
 async function fluxerHook(config, fetch) {
-  const data = await fluxerAsk(config, fetch, { method: 'GET' });
+  const data = fluxerSaid(await fluxerAsk(config, fetch, { method: 'GET' }));
   if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Fluxer does', { page: true });
   return data;
 }
@@ -281,14 +282,14 @@ async function fluxerHook(config, fetch) {
 export const fluxer = {
   id: 'fluxer',
   label: 'Fluxer',
-  about: 'A short message in a Fluxer channel when you finish a game.',
+  about: 'A card in a Fluxer channel when you finish a game: its cover, your hours and your rating.',
   site: 'https://fluxer.com',
   onPhone: true, fromNow: true,
   unit: 'post',
   fields: [
     { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://.../webhooks/...', help: 'In a community you manage, open the channel’s settings, choose Webhooks, make one and copy its URL. A Fluxer server of your own works too. Anyone with the link can post there.' },
   ],
-  notes: [...CHAT_NOTES.slice(0, -1), 'In a forum, each game gets a post of its own. To post in one thread instead, add ?thread_id= and the thread’s ID to the end of the link.', CHAT_NOTES.at(-1)],
+  notes: [CHAT_NOTES[0], 'A card has the game’s name and cover, your hours, what you played it on, and your rating if you gave one before it went. Fluxer gets the cover from the web, so a picture you added yourself is left out.', ...CHAT_NOTES.slice(2, -1), 'In a forum, each game gets a post of its own. To post in one thread instead, add ?thread_id= and the thread’s ID to the end of the link.', CHAT_NOTES.at(-1)],
 
   check(config) {
     const at = fluxerLink(config.link);
@@ -305,9 +306,10 @@ export const fluxer = {
     return each(rows, async (r) => {
       if (r.left && Date.now() - r.left.at > KNOWS_NONCE) return; // (it may be there, and asking again could post it twice)
       if (!r.left) trying?.([{ key: r.key, sig: r.sig }]);
-      const body = fluxerMessage(words(r.game, [], plainText), { nonce: createHash('sha256').update(`vestigo ${config.link} ${r.key}`).digest('hex').slice(0, 32) });
+      const nonce = createHash('sha256').update(`vestigo ${config.link} ${r.key}`).digest('hex').slice(0, 32);
       try {
-        if (!await fluxerAsk(config, fetch, { body }) && !await fluxerAsk(config, fetch, { body: { ...body, thread_name: forumTitle(r.game.title) } })) throw new ReportError('Fluxer gave an answer Vestigo does not know', { unsure: true });
+        const said = fluxerSaid(await fluxerSay((body) => fluxerAsk(config, fetch, { body }), { cards: [finishedCard(r.game)], text: words(r.game, [], plainText), title: r.game.title, more: { nonce } }));
+        if (!said) throw new ReportError('Fluxer gave an answer Vestigo does not know', { unsure: true });
       } catch (err) {
         if (!err.unsure && !err.page && !r.left) trying?.([{ key: r.key, sig: '{"no":1}' }]);
         throw err;

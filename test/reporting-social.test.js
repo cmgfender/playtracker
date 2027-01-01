@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { mastodon, bluesky, discord, fluxer, slack, matrix, words } from '../src/reporting/social.js';
+import { finishedCard } from '../src/services/fluxercards.js';
 import { dayKey } from '../src/services/stats.js';
 import { importRows } from '../src/services/importer.js';
 
@@ -164,8 +165,8 @@ test('a choice is one of what is offered, and the first one unless picked', asyn
 // Fluxer's server as its own code answers (fluxer_api WebhookService): a repeated nonce is the same message for
 // five minutes, and a forum takes no message without a title.
 const TOKEN = 'Ab3'.repeat(22).slice(0, 64); const FLUX = `https://chat.example.test/api/webhooks/1234567890123456789/${TOKEN}`;
-function fluxerServer({ forum = false, blocks } = {}) {
-  const s = { said: [], nonces: new Map(), threads: [] }; const no = (code, status = 400) => Response.json({ code, message: 'x' }, { status });
+function fluxerServer({ forum = false, blocks, plain = false } = {}) {
+  const s = { said: [], cards: [], nonces: new Map(), threads: [] }; const no = (code, status = 400) => Response.json({ code, message: 'x' }, { status });
   s.fetch = async (url, o) => {
     assert.equal(o.redirect, 'manual'); const u = new URL(url);
     if (u.origin + u.pathname !== FLUX) return no('UNKNOWN_WEBHOOK', 404);
@@ -174,9 +175,11 @@ function fluxerServer({ forum = false, blocks } = {}) {
     const thread = u.searchParams.get('thread_id');
     if (forum && !thread && !b.thread_name) return no('WEBHOOK_FORUM_TARGET_REQUIRED');
     if (!forum && b.thread_name) return no('WEBHOOK_THREAD_NAME_REQUIRES_FORUM');
-    if (blocks && b.content.includes(blocks)) return no('CONTENT_BLOCKED', 403);
+    const card = b.embeds?.[0]; const text = card ? card.title : b.content;
+    if (card && plain) return no('INVALID_FORM_BODY');
+    if (blocks && text.includes(blocks)) return no('CONTENT_BLOCKED', 403);
     const had = s.nonces.get(b.nonce); if (had > Date.now() - 300_000) return Response.json({ id: '9' });
-    s.nonces.set(b.nonce, Date.now()); s.said.push(b.content); s.threads.push(thread || b.thread_name || null); return Response.json({ id: '9' });
+    s.nonces.set(b.nonce, Date.now()); s.said.push(text); s.cards.push(card || null); s.threads.push(thread || b.thread_name || null); return Response.json({ id: '9' });
   };
   return s;
 }
@@ -186,7 +189,8 @@ test('fluxer: one message per finished game, on any server, its title shown as i
   const s = fluxerServer(); const { db, add, r } = fluxerOf(s); const a = add('*Asterix* & @everyone_', { minutes: 120 });
   assert.match((await r.test('fluxer', { link: `${FLUX}/` })).message, /“Games”/);
   beat(db, a); await r.send('fluxer'); await r.send('fluxer');
-  assert.deepEqual(s.said, ['I finished \\*Asterix\\* & \\@everyone\\_ after 2 hours.']);
+  assert.deepEqual(s.said, ['\\*Asterix\\* & \\@everyone\\_']);
+  assert.deepEqual([s.cards[0].description, s.cards[0].fields[0]], ['I finished this game.', { name: 'Played', value: '2 hours', inline: true }]);
   const st = r.status('fluxer'); assert.ok(!JSON.stringify(st).includes(TOKEN), 'the link is a password'); assert.match(st.where, /chat\.example\.test/);
   for (const link of ['https://fluxer.com/api/webhooks/1234567890123456789/', 'x', 'ftp://a.test/webhooks/1234567890123456789/' + TOKEN, FLUX.replace('chat.', 'me:pw@chat.')]) assert.throws(() => r.configure('fluxer', { config: { link } }), /not a Fluxer webhook link/, link);
   assert.throws(() => r.configure('fluxer', { config: { link: LINK } }), /Discord link/);
@@ -201,9 +205,23 @@ test('fluxer: a forum gets a post for each game, and a link with a thread posts 
   assert.deepEqual(t.threads, ['1111111111111111111']);
 });
 
+test('fluxer: a card has the cover, hours, rating and platform, and a server that takes no cards gets the words', async () => {
+  const now = new Date(2026, 5, 10, 12).getTime(); const g = { title: 'Hades', status: 'beaten', finished: '2026-06-10', hours: 23.4, rating: 9, platforms: ['Steam'], cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg', igdb_url: 'https://www.igdb.com/games/hades' };
+  const card = finishedCard(g, now);
+  assert.deepEqual([card.title, card.url, card.description, card.thumbnail], ['Hades', g.igdb_url, 'I finished this game.', { url: g.cover }]);
+  assert.deepEqual(card.fields.map((f) => `${f.name}: ${f.value}`), ['Played: 23 hours', 'My rating: 9/10', 'Platform: Steam']);
+  const bare = finishedCard({ title: 'x'.repeat(400), status: 'completed', finished: '2026-06-08', hours: 0.4, rating: null, platforms: [], cover: '/api/v1/covers/1', igdb_url: null }, now);
+  assert.equal(bare.description, 'I finished this game at 100% on June 8.');
+  assert.ok(bare.title.length <= 256 && !bare.thumbnail && !bare.url && !bare.fields.length, 'a picture kept here is never named');
+  for (const forum of [false, true]) {
+    const s = fluxerServer({ plain: true, forum }); const { db, add, r } = fluxerOf(s); beat(db, add('Hades')); await r.send('fluxer'); await r.send('fluxer');
+    assert.deepEqual([s.said, s.cards, s.threads], [['I finished Hades after 1.5 hours.'], [null], [forum ? 'Hades' : null]]);
+  }
+});
+
 test('fluxer: one game its word filter blocks does not hold up the next', async () => {
   const s = fluxerServer({ blocks: 'Rude' }); const { db, add, r } = fluxerOf(s); beat(db, add('Rude Game')); beat(db, add('Celeste')); await r.send('fluxer').catch(() => {});
-  assert.deepEqual(s.said, ['I finished Celeste after 1.5 hours.']);
+  assert.deepEqual(s.said, ['Celeste']);
 });
 
 test('fluxer: whatever it answers, a game is never told twice, and a lost answer is asked again while Fluxer knows the message', async (t) => {
@@ -211,7 +229,7 @@ test('fluxer: whatever it answers, a game is never told twice, and a lost answer
     const s = fluxerServer(); const { db, add, r } = fluxerOf(s); beat(db, add('A')); beat(db, add('B'));
     r.fetch = spoil(s.fetch); await r.send('fluxer').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
     r.fetch = s.fetch; await r.send('fluxer'); await r.send('fluxer');
-    assert.deepEqual([...s.said].sort(), ['I finished A after 1.5 hours.', 'I finished B after 1.5 hours.'], what);
+    assert.deepEqual([...s.said].sort(), ['A', 'B'], what);
   });
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const arrives of [true, false]) {

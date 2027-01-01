@@ -4,6 +4,7 @@
 //  - A webhook in a forum only takes a message that starts a post or names one, so it is sent again with a
 //    title. Fluxer turns the first one down before anything is posted.
 //  - ?thread_id= at the end of the link posts in that thread.
+//  - What a message looks like is in fluxercards.js.
 
 /** "https://chat.example.com/api/webhooks/<number>/<token>", with /v1 or not. */
 const LINK = /^(https?:\/\/[^/?#\s@]+(?:\/[^?#\s]*)?\/webhooks\/\d{15,20}\/)([\w-]{20,200})\/?(?:\?([^#\s]*))?$/;
@@ -27,9 +28,29 @@ export const fluxerPost = ({ link, thread }) => `${link}?wait=true${thread ? `&t
 /** The message: nobody is notified by a name in it. */
 export const fluxerMessage = (content, more = {}) => ({ content, allowed_mentions: { parse: [] }, ...more });
 
-export const needsTitle = (answer) => answer?.code === 'WEBHOOK_FORUM_TARGET_REQUIRED';
+const needsTitle = (answer) => answer?.code === 'WEBHOOK_FORUM_TARGET_REQUIRED';
 /** A forum post's title: 100 characters at most. */
-export const forumTitle = (text) => ([...text].length > 100 ? `${[...text].slice(0, 99).join('').trimEnd()}…` : text);
+const forumTitle = (text) => ([...text].length > 100 ? `${[...text].slice(0, 99).join('').trimEnd()}…` : text);
+
+/**
+ * Says something in a channel: as cards, in a post of its own where the channel is a forum, and as plain text
+ * where a server won't take the cards. Each is tried only once the one before was turned down, so nothing is
+ * posted twice. `post` sends one message and answers { status, answer }; so does this.
+ * @param {(body: object) => Promise<{ status: number, answer: any }>} post
+ * @param {{ cards?: object[] | null, text: string, title: string, more?: object }} what title: the forum post's
+ */
+export async function fluxerSay(post, { cards, text, title, more = {} }) {
+  let where = {};
+  const say = async (content, extra) => {
+    const r = await post(fluxerMessage(content, { ...more, ...extra, ...where }));
+    if (!needsTitle(r.answer) || 'thread_name' in where) return r;
+    where = { thread_name: forumTitle(title) };
+    return post(fluxerMessage(content, { ...more, ...extra, ...where }));
+  };
+  if (!cards?.length) return say(text);
+  const r = await say('', { embeds: cards });
+  return r.status === 400 && !fluxerProblem(r.status, r.answer) ? say(text) : r;
+}
 
 /** Why Fluxer turned a message down, in plain words; null for a reason that is not one of these. */
 export function fluxerProblem(status, answer) {

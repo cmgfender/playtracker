@@ -1,14 +1,15 @@
 import { fmtMinutes } from '../util.js';
 import { providers } from '../providers/index.js';
 import { BRAND } from '../brand.js';
-import { fluxerLink, fluxerMessage, fluxerPost, fluxerProblem, forumTitle, isFluxer, needsTitle } from './fluxer.js';
+import { fluxerLink, fluxerPost, fluxerProblem, fluxerSay, isFluxer } from './fluxer.js';
+import { newsCards } from './fluxercards.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * Where messages go, from the settings: null (nowhere), a webhook's address, or { kind, url, token, chat }
  * for ntfy (url: the topic's address, token optional), Gotify (the server and an app token) and Telegram
- * (a bot's token and a chat id), and Apprise (its /notify/ address; a login and a tag are optional). Every sender here takes what this returns.
+ * (a bot's token and a chat id), Apprise (its /notify/ address; a login and a tag are optional) and Fluxer (a channel's webhook). Every sender here takes what this returns.
  */
 export function destination(s) {
   const url = String(s?.webhook_url || '').trim();
@@ -19,6 +20,7 @@ export function destination(s) {
     case 'gotify': return url && token ? { kind: 'gotify', url, token } : null;
     case 'telegram': return token && chat ? { kind: 'telegram', token, chat } : null;
     case 'apprise': return url ? { kind: 'apprise', url, token, chat } : null;
+    case 'fluxer': return fluxerLink(url) ? { kind: 'fluxer', url } : null;
     default: return url || null;
   }
 }
@@ -40,8 +42,11 @@ export function withoutShown(sent, saved) {
   return shown === shownAddress(saved) && (rest.webhook_kind ?? saved.webhook_kind) === saved.webhook_kind ? rest : sent;
 }
 
-/** POST a sync summary. Discord, Fluxer and Slack webhooks get a chat message; others get JSON. */
-export async function sendWebhook(url, { account, result, error }) {
+/**
+ * POST a sync summary. Discord and Slack webhooks get a chat message, Fluxer a card; others get JSON.
+ * cover, here and below: a game's public cover by its id, for a card (coversFrom).
+ */
+export async function sendWebhook(url, { account, result, error }, cover) {
   // the account as the user named it; the platform's label when it has no name (never its id)
   const who = account.name || providers[account.platform]?.label || 'an account';
   let text;
@@ -52,17 +57,17 @@ export async function sendWebhook(url, { account, result, error }) {
     text = `${BRAND.name} · ${who} synced — ${plural(result.sessions_created, 'session')}, ${fmtMinutes(result.minutes_added)} played` +
       (lines.length ? `\n${lines.join('\n')}` : '');
   }
-  await post(url, text, { event: error ? 'sync.failed' : 'sync.completed', text, account: { id: account.id, platform: account.platform, name: account.name }, result, error });
+  await post(url, text, { event: error ? 'sync.failed' : 'sync.completed', text, account: { id: account.id, platform: account.platform, name: account.name }, result, error }, cover);
 }
 
-/** POST the weekly summary (see digest.js): chat text for Discord / Fluxer / Slack, JSON with the numbers for others. */
-export async function sendSummary(url, summary, text) {
-  await post(url, text, { event: 'summary.weekly', text, summary });
+/** POST the weekly summary (see digest.js): chat text for Discord / Slack, a card for Fluxer, JSON with the numbers for others. */
+export async function sendSummary(url, summary, text, cover) {
+  await post(url, text, { event: 'summary.weekly', text, summary }, cover);
 }
 
 /** POST news of its own (alerts.js): a milestone, a game at 100%, a sign-in about to end. */
-export async function sendAlerts(url, alerts, text) {
-  await post(url, `${BRAND.name} · ${text}`, { event: 'alert', text, alerts });
+export async function sendAlerts(url, alerts, text, cover) {
+  await post(url, `${BRAND.name} · ${text}`, { event: 'alert', text, alerts }, cover);
 }
 
 /** A message that only says it arrived. */
@@ -127,25 +132,25 @@ async function push(to, text) {
   throw new Error(`${name} answered ${res.status}${why[res.status] ? `: ${why[res.status]}` : ''}`);
 }
 
-/** To a Fluxer channel. One that is a forum gets a post with a title of its own. */
-async function toFluxer(url, text) {
-  const say = async (more) => {
+const PICTURE = 'https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png';
+/** To a Fluxer channel. (20 seconds: it fetches the pictures before it answers) */
+async function toFluxer(url, text, cards) {
+  const { status, answer } = await fluxerSay(async (body) => {
     let res;
-    try { res = await fetch(fluxerPost(fluxerLink(url)), { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(fluxerMessage(clip(text, DISCORD_MAX), { username: BRAND.name, ...more })), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
+    try { res = await fetch(fluxerPost(fluxerLink(url)), { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
     // (never the address: whoever has it can post with it)
     catch (e) { throw new Error(e?.name === 'TimeoutError' ? 'Fluxer did not answer in time' : 'Fluxer could not be reached'); }
-    return { res, answer: res.ok ? null : await res.json().catch(() => null) };
-  };
-  let { res, answer } = await say();
-  if (needsTitle(answer)) ({ res, answer } = await say({ thread_name: forumTitle(titled(text).title) }));
-  if (res.ok) return;
-  if (res.status >= 300 && res.status < 400) throw new Error(`Fluxer redirected (${res.status}); copy the webhook’s link again`);
-  throw new Error(fluxerProblem(res.status, answer) || `Fluxer answered ${res.status}`);
+    return { status: res.status, answer: res.ok ? null : await res.json().catch(() => null) };
+  }, { cards, text: clip(text, DISCORD_MAX), title: titled(text).title, more: { username: BRAND.name, avatar_url: PICTURE } });
+  if (status >= 200 && status < 300) return;
+  if (status >= 300 && status < 400) throw new Error(`Fluxer redirected (${status}); copy the webhook’s link again`);
+  throw new Error(fluxerProblem(status, answer) || `Fluxer answered ${status}`);
 }
 
-async function post(url, text, json) {
+async function post(url, text, json, cover) {
+  if (url.kind === 'fluxer') return toFluxer(url.url, text, newsCards(json, cover));
   if (typeof url === 'object') return push(url, text);
-  if (isFluxer(url)) return toFluxer(url, text);
+  if (isFluxer(url)) return toFluxer(url, text, newsCards(json, cover));
   let body;
   if (/discord(app)?\.com\/api\/webhooks/.test(url)) body = { content: clip(text, DISCORD_MAX), username: BRAND.name };
   else if (/hooks\.slack\.com/.test(url)) body = { text };

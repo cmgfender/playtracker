@@ -10,6 +10,7 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
     guard = installFetchGuard();
     const inner = globalThis.fetch;
     globalThis.fetch = async (url, o) => {
+      if (String(url).startsWith('http://fluxer.test')) { sent.push({ url: String(url), body: JSON.parse(o.body) }); return Response.json(answer === 200 ? { id: '1' } : { code: 'UNKNOWN_WEBHOOK' }, { status: answer }); }
       if (!String(url).startsWith('http://gotify.test')) return inner(url, o);
       sent.push({ url: String(url), token: o.headers['X-Gotify-Key'], body: JSON.parse(o.body) });
       return new Response('{}', { status: answer });
@@ -54,6 +55,43 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
     } finally { await h.close(); }
   });
 
+  test('Fluxer: another service’s link is told apart, and its own gets a card, is saved and is hidden', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h; const token = 'aB1'.repeat(22).slice(0, 64); const link = `http://fluxer.test/api/webhooks/1234567890123456789/${token}`;
+    try {
+      await page.goto(`${S.origin}/settings#notifications`);
+      await waitView(page);
+      const form = page.locator('#notifications'); const before = sent.length;
+      await page.locator('#nt-kind').selectOption('fluxer');
+      assert.equal(await page.locator('#nt-token').count(), 0, 'one box is all it needs');
+      for (const [typed, says] of [['https://discord.com/api/webhooks/1234567890123456789/abc', 'That is a Discord link'], ['http://fluxer.test/channels/1', 'Paste the whole webhook URL from Fluxer']]) {
+        await page.locator('#nt-url').fill(typed);
+        await page.locator('#nt-save').click();
+        await form.getByText(says).waitFor();
+      }
+      assert.equal(sent.length, before);
+      await page.locator('#nt-url').fill(link);
+      answer = 404;
+      await page.locator('#nt-save').click();
+      await toast(page, 'no longer knows that webhook');
+      assert.equal((await S.ok('/settings')).webhook_ready, false, 'nothing saved');
+      answer = 200;
+      await page.locator('#nt-save').click();
+      await toast(page, 'Test message sent through Fluxer');
+      await page.locator('#nt-off').waitFor();
+      assert.deepEqual([sent.at(-1).url, sent.at(-1).body.embeds[0].title], [`${link}?wait=true`, 'Notifications work']);
+      assert.ok(!(await page.content()).includes(token));
+      // the saved one is used as it is, and only whole ones are taken over the API
+      await page.locator('#nt-save').click();
+      await toast(page, 'Test message sent through Fluxer');
+      assert.equal(sent.at(-1).url, `${link}?wait=true`);
+      await assert.rejects(S.ok('/settings', { method: 'PUT', body: { webhook_kind: 'fluxer', webhook_url: 'https://fluxer.test/x' } }), /400|Fluxer channel/);
+      await page.locator('#nt-off').click();
+      await toast(page, 'Notifications are off');
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
   test('a webhook address still saves as it is typed; on a phone every form fits', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
@@ -66,7 +104,7 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
       await saved;
       const s = await S.ok('/settings');
       assert.deepEqual([s.webhook_kind, s.webhook_url, s.webhook_ready], ['webhook', 'https://hooks.example.test/••••••', true], 'the private part is not sent back');
-      for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'webhook']) {
+      for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'fluxer', 'webhook']) {
         await page.locator('#nt-kind').selectOption(kind);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), kind);
         if (kind === 'telegram' && process.env.SHOT) await page.locator('#notifications').screenshot({ path: process.env.SHOT });

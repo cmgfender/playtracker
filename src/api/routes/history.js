@@ -23,6 +23,7 @@ import { originalOf, originalBefore } from '../../services/originals.js';
 import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
+import { coversFrom } from '../../services/fluxercards.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
@@ -52,7 +53,7 @@ export function register(r, app, ctx) {
     if (!url) throw new HttpError(400, 'Choose where to send notifications first');
     const s = weeklySummary(db, { weeksAgo: 1, weekStartsOn: settings.get('week_starts_on') });
     const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
-    try { await sendSummary(url, f.summary, f.text); } catch (err) { throw new HttpError(502, err.message); }
+    try { await sendSummary(url, f.summary, f.text, coversFrom(db)); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
   }, { summary: "Send last week's summary to the webhook now (a test; the scheduled one still goes out)" });
 

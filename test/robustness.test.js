@@ -15,7 +15,7 @@ import { SCHEMA_VERSION } from '../src/db.js';
 import { createLogger, toJson } from '../src/logger.js';
 import { readZip } from '../src/services/zip.js';
 import { describeSchedule } from '../src/services/schedule.js';
-import { clip, sendSummary } from '../src/services/webhook.js';
+import { clip, sendAlerts, sendSummary, sendTest, sendWebhook } from '../src/services/webhook.js';
 
 const HOUR = 3600_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -332,7 +332,7 @@ describe('webhook: a message too long for Discord', () => {
     assert.equal(plain.text, long);
   });
 
-  test('Fluxer gets a chat message on any server, a titled post in a forum, and says what is wrong', async () => {
+  test('Fluxer gets a card on any server, a titled post in a forum, and says what is wrong', async () => {
     const token = 'aB1'.repeat(22).slice(0, 64); const at = `http://chat.local:8080/api/webhooks/1234567890123456789/${token}`;
     const long = `Vestigo · your week\n${Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n')}`;
     const sent = []; let answers = [];
@@ -354,6 +354,38 @@ describe('webhook: a message too long for Discord', () => {
         answers = [answer];
         await assert.rejects(sendSummary(at, { minutes: 1 }, 'x'), (e) => says.test(e.message) && !e.message.includes(token));
       }
+      // what there is to tell arrives as cards, each within Fluxer's limits whatever a game is called
+      const cover = (id) => (id === 7 ? 'https://pics.example/7.jpg' : null); const wild = '*_[x](y)@'.repeat(60);
+      const within = () => {
+        const { embeds, content } = sent.at(-1)[1]; assert.equal(content, ''); assert.ok(embeds.length <= 10);
+        let all = 0;
+        for (const e of embeds) {
+          assert.ok(e.title && e.title.length <= 256 && e.description.length <= 4096 && (e.fields || []).length <= 25);
+          for (const f of e.fields || []) assert.ok(f.value && f.value.length <= 1024, f.name);
+          all += e.title.length + e.description.length + (e.fields || []).reduce((n, f) => n + f.name.length + f.value.length, 0);
+        }
+        assert.ok(all <= 6000, `${all} characters`);
+        return embeds;
+      };
+      const account = { id: 1, platform: 'steam', name: 'My *Steam*' };
+      await sendWebhook({ kind: 'fluxer', url: at }, { account, result: { sessions_created: 3, minutes_added: 155, new_sessions: [{ game_id: 7, title: 'A_b', minutes: 60 }, { game_id: 7, title: 'A_b', minutes: 35 }, { game_id: 8, title: 'C', minutes: 60 }] } }, cover);
+      const [synced] = within();
+      assert.deepEqual([synced.title, synced.description, synced.thumbnail], ['My \\*Steam\\* synced', '3 sessions, 2h 35m played\n\n**A\\_b** · 1h 35m in 2 sessions\n**C** · 1h', { url: 'https://pics.example/7.jpg' }]);
+      await sendWebhook(at, { account, result: { sessions_created: 90, minutes_added: 900, new_sessions: Array.from({ length: 90 }, (_, i) => ({ game_id: i, title: `${wild}${i}`, minutes: 10 })) } }, cover);
+      assert.match(within()[0].description, /\nand 75 more$/);
+      await sendWebhook(at, { account, error: wild.repeat(20) }, cover); assert.match(within()[0].title, /didn’t sync$/);
+      await sendAlerts(at, [{ type: 'completed', game_id: 7, title: 'Hades', text: 'Platinum in Hades' }, { type: 'sign_in', text: 'The sign-in for PSN ends on Friday.' }], 'x', cover);
+      assert.deepEqual(within().map((e) => [e.title, e.description, !!e.thumbnail]), [['Platinum', 'Hades', true], ['Sign-in about to end', 'The sign\\-in for PSN ends on Friday.', false]]);
+      await sendAlerts(at, Array.from({ length: 30 }, () => ({ type: 'milestone', text: `Milestone: ${wild}` })), 'x', cover); assert.equal(within().length, 1);
+      const week = { week: { from: 0, to: 6 * 86_400_000 }, minutes: 700, days_played: 5, sessions: 1100, games_played: 9, change_percent: -5, streak_days: 3, top_games: [1, 7, 3].map((id) => ({ game_id: id, title: wild, minutes: 90 })), new_games: Array.from({ length: 40 }, () => ({ title: wild })),
+        achievements: { unlocked: 9, points: 50, rarest: { name: wild, title: wild, rarity: 1 }, platinums: Array(40).fill(wild) }, longest_session: { minutes: 90, title: wild }, busiest_day: { weekday: 'Monday', minutes: 90 }, facts: [{ kind: 'on_this_day', text: wild.repeat(5) }, { text: wild.repeat(5) }] };
+      await sendSummary(at, week, 'x', cover); assert.match(within()[0].description, /5% less than the week before/);
+      await sendSummary(at, { ...week, minutes: 0 }, 'x', cover); assert.match(within()[0].description, /^No tracked play/);
+      await sendTest(at); within();
+      // a server that won't take a card gets the same in plain text
+      answers = [no('INVALID_FORM_BODY', 400)];
+      await sendAlerts(at, [{ type: 'milestone', text: 'Milestone: 100 hours' }], 'Milestone: 100 hours', cover);
+      assert.deepEqual([sent.at(-1)[1].content, sent.at(-1)[1].embeds], ['Vestigo · Milestone: 100 hours', undefined]);
       // an address that only looks a little like one still gets JSON, as before
       await sendSummary('https://n8n.example/webhooks/1234567890123456789/abc', { minutes: 1 }, 'x');
       assert.equal(sent.at(-1)[1].event, 'summary.weekly');
