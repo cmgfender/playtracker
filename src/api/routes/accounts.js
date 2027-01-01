@@ -22,7 +22,7 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 // a game kept when its service is unlinked says the service's name, not its key
-const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io' };
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io', gog: 'GOG', epic: 'Epic Games' };
 
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
@@ -143,6 +143,12 @@ export function register(r, app, ctx) {
   function checkTwice(platform, config, except) {
     app.checkMemberSource?.(platform, config);
     if (platform === 'steam') return;
+    // (every PC sends to the one account there is)
+    if (providers[platform].helper) {
+      const other = db.prepare('SELECT name FROM accounts WHERE platform = ? AND id IS NOT ?').get(platform, except ?? null);
+      if (other) throw new HttpError(409, `${providers[platform].label} is already connected as “${other.name}”. To add another PC, open that account.`);
+      return;
+    }
     const mine = new Set(signInKeys(platform, config));
     for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
       if (other.id !== except && signInKeys(platform, other.config).some((k) => mine.has(k)))
@@ -365,6 +371,7 @@ export function register(r, app, ctx) {
         db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
         if (!g.survives) kept++;
       }
+      if (providers[account.platform]?.helper && !db.prepare("SELECT 1 FROM accounts WHERE platform IN ('gog', 'epic') AND id <> ?").get(id)) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
       reserveAccountId(db,accountWatermark(db));
       unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);

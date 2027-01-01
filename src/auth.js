@@ -12,6 +12,8 @@ export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays':
 const MCP_GUIDE = 'https://github.com/cmgfender/playtracker#connect-an-assistant-mcp';
 /** What an MCP key may do, by its scope (api/mcp.js). */
 export const MCP_SCOPES = { mcp: 'read', 'mcp-write': 'read and change' };
+/** The one address the key of a PC's GOG Galaxy helper opens. */
+export const HELPER_PATH = '/api/v1/galaxy/report';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export function hashPassword(pw) {
@@ -109,6 +111,14 @@ export class Auth {
     return { id: Number(r.lastInsertRowid), token, scope: 'home' };
   }
 
+  // The key of the GOG Galaxy helper on a PC (api/routes/galaxy.js): it sends play time and can do and read
+  // nothing else. Under a word of its own, as Home Assistant's is.
+  createHelperToken(name) {
+    const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'GOG Galaxy on a PC').slice(0, 80), `helper:${sha(token)}`, token.slice(0, 7), Date.now(), 'helper');
+    return { id: Number(r.lastInsertRowid), token, scope: 'helper' };
+  }
+
   // A calendar link's secret is no API token: its hash is kept with a word in front, which no hash
   // identify() looks up can equal, so it opens the calendar and nothing else, in this version or an older one.
   // Each link shows one thing (CALENDARS), so upcoming releases can be shared without your play times.
@@ -165,14 +175,15 @@ export class Auth {
     const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'] || url.searchParams.get('api_key');
     if (bearer) {
       const hash = sha(String(bearer).trim());
-      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash IN (?, ?)').get(hash, `home:${hash}`);
+      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash IN (?, ?, ?)').get(hash, `home:${hash}`, `helper:${hash}`);
       if (row) {
         // (a dashboard widget polling with a token must not void the cached stats on every call)
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
         return { ok: true, via: 'token', scope: row.scope || 'full', token_id: row.id };
       }
-      // Home Assistant's key that you ended is refused without a password too: it then asks to be let in again
-      if (this.enabled() || url.pathname.includes('/api/v1/homeassistant/')) return { ok: false, via: 'token' };
+      // Home Assistant's key that you ended is refused without a password too: it then asks to be let in again.
+      // (and a PC's, whose helper then removes itself)
+      if (this.enabled() || url.pathname.includes('/api/v1/homeassistant/') || url.pathname.endsWith(HELPER_PATH)) return { ok: false, via: 'token' };
     }
     if (!this.enabled()) return { ok: true, via: 'open' };
     const c = cookies[BRAND.cookie];

@@ -720,7 +720,7 @@ function steamLaunches(db) {
 }
 
 /** Accounts that read play from where it happened: a tracker leaves a game one of them has to it. */
-const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch'];
+const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch', 'gog', 'epic'];
 
 /** Trackers that leave every game of those accounts to them (`elsewhere` below, asked with no list of its own). */
 const LEAVE_TO_SOURCE = ['homeassistant', 'activitywatch', 'gamescrobbler', 'questarr', 'rescuetime'];
@@ -1248,6 +1248,13 @@ export class SyncService {
     // note: API reports may cover only part of a library, so they never mark titles as removed
     this.running.set(accountId, p);
     return p;
+  }
+
+  /** A reporter looked again and nothing had changed: the next play began after this look. No line in the history. */
+  noNews(accountId, now = Date.now()) {
+    if (this.running.has(accountId)) return;
+    unmemoized(this.db, this.db.prepare('UPDATE entries SET last_synced_at = ? WHERE account_id = ?').run(now, accountId));
+    unmemoized(this.db, this.db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(now, accountId));
   }
 
   // ---------- enrichment (background): date history with achievement times, release dates ----------

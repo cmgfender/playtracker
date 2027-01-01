@@ -63,7 +63,7 @@ export function publicAccount(a, sync) {
     schedule: a.schedule, schedule_label: describeSchedule(sync.scheduleFor(a)),
     last_sync_at: a.last_sync_at, next_sync_at: waiting ? null : a.next_sync_at,
     last_status: waiting ? 'waiting' : a.last_status, last_error: waiting ? null : a.last_error,
-    syncing: sync.isRunning(a.id), push: !!p?.push, created_at: a.created_at,
+    syncing: sync.isRunning(a.id), push: !!p?.push, ...(p?.helper ? { helper: p.helper } : {}), created_at: a.created_at,
     games: a.games ?? undefined, minutes: a.minutes ?? undefined,
     presence: p?.presence || p?.push ? { enabled: sync.presenceEnabled(a), interval_sec: p.profile?.presence?.interval_sec || null, ...(sync.presenceInfo(a.id) || {}) } : null,
     api_usage_hour: sync.usage(a.id),

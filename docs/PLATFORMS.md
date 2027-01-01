@@ -378,6 +378,23 @@ Vestigo is not affiliated with Bungie.
 
 Vestigo is not affiliated with itch.io.
 
+## GOG and Epic (through GOG Galaxy on a PC)
+
+GOG's user agreement doesn't let other programs collect from its services, and Epic has no official way to read play time. GOG Galaxy keeps both on the player's own PC, in `galaxy-2.0.db`, so nothing is asked of either store.
+
+- **The helper** is one PowerShell script, [`public/helper/galaxy.ps1`](../public/helper/galaxy.ps1). The line shown under Accounts runs it once, and it then starts from the Task Scheduler every ten minutes, without a window and without administrator rights. It reads the database with the SQLite that is part of Windows, while Galaxy runs.
+- **What it sends** to `POST /api/v1/galaxy/report`: the release id, name, minutes and last play of games whose id starts with `gog_` or `epic_`, the GOG user number they belong to, and which ids are extras. Other stores' games and the sign-ins in the same file are never read into a message.
+- **Its key** opens that one address. It is kept encrypted for the Windows user. When the key is turned off in Vestigo, or the last of the two accounts is disconnected, the server answers 410 and the helper removes its task and its folder.
+- **Totals** go through the same engine as Steam's. A look that finds nothing new only moves the start of the next session's window, and adds no line to the sync history.
+- **Last played:** Galaxy doesn't say whether its time is a game's start or its end. The first sitting of 30 minutes or more that appears between two looks shows which, and every later one is placed by it.
+- **Joining:** games imported before from Galaxy's file, Heroic or Playnite become the account's, with their hours counted once. Trackers such as GameScrobbler leave these games to the account.
+
+Limits:
+
+- Windows only. Play that Galaxy didn't see isn't here.
+- One GOG user a library: a PC where somebody else is signed in to Galaxy is refused.
+- Two PCs can send to the same account. The higher total of a game counts, so Epic play that each PC counted by itself isn't added up.
+
 ## Tachi (Kamaitachi and Bokutachi)
 
 **Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.
