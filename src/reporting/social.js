@@ -1,4 +1,4 @@
-// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game. (micropub.js posts to a blog the same way.)
+// Mastodon, Bluesky, Discord, Fluxer, Slack and Matrix: a short post when you finish a game. (micropub.js posts to a blog the same way.)
 //
 //  - Posts are public, so nothing from before it was turned on ever goes (fromNow), whatever is imported,
 //    shown again or dated later. A finish older than a week doesn't either, and three posts a day is
@@ -11,6 +11,7 @@ import { ReportError, address, each, request } from './common.js';
 import { libraryGames } from './library.js';
 import { normalizeTitle } from '../services/titles.js';
 import { dayKey } from '../services/stats.js';
+import { fluxerLink, fluxerMessage, fluxerPost, fluxerProblem, forumTitle, needsTitle } from '../services/fluxer.js';
 
 const DAYS = 7;
 const PER_DAY = 3;
@@ -218,7 +219,7 @@ export const onceEach = (rows, trying, post) => each(rows, async (r) => {
   }
 });
 
-/** Text that Discord shows as it is: a title is no bold, link or mention. */
+/** Text that Discord and Fluxer show as it is: a title is no bold, link or mention. */
 const plainText = (s) => s.replace(/[\\*_~`|>#@:[\]()<-]/g, '\\$&');
 
 export const discord = {
@@ -257,6 +258,67 @@ async function hook(config, fetch) {
   if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Discord does');
   return data;
 }
+
+const KNOWS_NONCE = 4 * 60_000; // (Fluxer knows a message's nonce for five minutes)
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+
+/** Asks Fluxer something: its answer, or its refusal in plain words. */
+async function fluxerAsk(config, fetch, opts) {
+  const at = fluxerLink(config.link);
+  const { status, data } = await request(opts.body ? fluxerPost(at) : at.link, { name: 'Fluxer', fetch, also: [400, 403, 404], ...opts });
+  if (status < 400) return data;
+  if (needsTitle(data)) return null;
+  const problem = fluxerProblem(status, data);
+  if (data?.code === 'CONTENT_BLOCKED') throw new ReportError(capital(problem)); // (about this one game)
+  throw new ReportError(problem ? capital(problem) : `Fluxer answered with an error (${status})`, problem ? { field: 'address' } : {});
+}
+async function fluxerHook(config, fetch) {
+  const data = await fluxerAsk(config, fetch, { method: 'GET' });
+  if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Fluxer does', { page: true });
+  return data;
+}
+
+export const fluxer = {
+  id: 'fluxer',
+  label: 'Fluxer',
+  about: 'A short message in a Fluxer channel when you finish a game.',
+  site: 'https://fluxer.com',
+  onPhone: true, fromNow: true,
+  unit: 'post',
+  fields: [
+    { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://.../webhooks/...', help: 'In a community you manage, open the channel’s settings, choose Webhooks, make one and copy its URL. A Fluxer server of your own works too. Anyone with the link can post there.' },
+  ],
+  notes: [...CHAT_NOTES.slice(0, -1), 'In a forum, each game gets a post of its own. To post in one thread instead, add ?thread_id= and the thread’s ID to the end of the link.', CHAT_NOTES.at(-1)],
+
+  check(config) {
+    const at = fluxerLink(config.link);
+    if (!at) throw new ReportError(/discord(app)?\.com\//i.test(config.link || '') ? 'That is a Discord link. Set up Discord instead' : 'That is not a Fluxer webhook link. It has /webhooks/ in it, then a number and a long code', { status: 400, field: 'address' });
+    address(at.link);
+    return { link: at.thread ? `${at.link}?thread_id=${at.thread}` : at.link };
+  },
+  where: (config) => `${new URL(config.link).host}, webhook ${/\/webhooks\/(\d+)/.exec(config.link)[1]}`,
+  rows: finished('fluxer'),
+
+  batch: 3,
+  async send(rows, { config, fetch, trying }) {
+    await fluxerHook(config, fetch); // (asked first: a server that is off leaves no post in doubt)
+    return each(rows, async (r) => {
+      if (r.left && Date.now() - r.left.at > KNOWS_NONCE) return; // (it may be there, and asking again could post it twice)
+      if (!r.left) trying?.([{ key: r.key, sig: r.sig }]);
+      const body = fluxerMessage(words(r.game, [], plainText), { nonce: createHash('sha256').update(`vestigo ${config.link} ${r.key}`).digest('hex').slice(0, 32) });
+      try {
+        if (!await fluxerAsk(config, fetch, { body }) && !await fluxerAsk(config, fetch, { body: { ...body, thread_name: forumTitle(r.game.title) } })) throw new ReportError('Fluxer gave an answer Vestigo does not know', { unsure: true });
+      } catch (err) {
+        if (!err.unsure && !err.page && !r.left) trying?.([{ key: r.key, sig: '{"no":1}' }]);
+        throw err;
+      }
+    });
+  },
+  async test({ config, fetch }) {
+    const { name } = await fluxerHook(config, fetch);
+    return `Fluxer answered. Messages come from “${String(name || 'the webhook').slice(0, 80)}”.`;
+  },
+};
 
 /** Slack answers in plain words ("ok", "no_text"), also when it says no. */
 async function slackHook(config, fetch, body) {

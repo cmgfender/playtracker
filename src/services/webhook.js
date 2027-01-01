@@ -1,6 +1,7 @@
 import { fmtMinutes } from '../util.js';
 import { providers } from '../providers/index.js';
 import { BRAND } from '../brand.js';
+import { fluxerLink, fluxerMessage, fluxerPost, fluxerProblem, forumTitle, isFluxer, needsTitle } from './fluxer.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -24,7 +25,7 @@ export function destination(s) {
 
 const HIDDEN = '••••••';
 /**
- * The saved address as it may be shown: whoever has a Discord or Slack webhook can post with it, an ntfy
+ * The saved address as it may be shown: whoever has a Discord, Fluxer or Slack webhook can post with it, an ntfy
  * topic can be read by its name, and Apprise's address ends in its key. Gotify's is only where it is.
  */
 export function shownAddress(s) {
@@ -39,7 +40,7 @@ export function withoutShown(sent, saved) {
   return shown === shownAddress(saved) && (rest.webhook_kind ?? saved.webhook_kind) === saved.webhook_kind ? rest : sent;
 }
 
-/** POST a sync summary. Discord / Slack-compatible webhooks get a chat message; others get JSON. */
+/** POST a sync summary. Discord, Fluxer and Slack webhooks get a chat message; others get JSON. */
 export async function sendWebhook(url, { account, result, error }) {
   // the account as the user named it; the platform's label when it has no name (never its id)
   const who = account.name || providers[account.platform]?.label || 'an account';
@@ -54,7 +55,7 @@ export async function sendWebhook(url, { account, result, error }) {
   await post(url, text, { event: error ? 'sync.failed' : 'sync.completed', text, account: { id: account.id, platform: account.platform, name: account.name }, result, error });
 }
 
-/** POST the weekly summary (see digest.js): chat text for Discord / Slack, JSON with the numbers for others. */
+/** POST the weekly summary (see digest.js): chat text for Discord / Fluxer / Slack, JSON with the numbers for others. */
 export async function sendSummary(url, summary, text) {
   await post(url, text, { event: 'summary.weekly', text, summary });
 }
@@ -126,8 +127,25 @@ async function push(to, text) {
   throw new Error(`${name} answered ${res.status}${why[res.status] ? `: ${why[res.status]}` : ''}`);
 }
 
+/** To a Fluxer channel. One that is a forum gets a post with a title of its own. */
+async function toFluxer(url, text) {
+  const say = async (more) => {
+    let res;
+    try { res = await fetch(fluxerPost(fluxerLink(url)), { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(fluxerMessage(clip(text, DISCORD_MAX), { username: BRAND.name, ...more })), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
+    // (never the address: whoever has it can post with it)
+    catch (e) { throw new Error(e?.name === 'TimeoutError' ? 'Fluxer did not answer in time' : 'Fluxer could not be reached'); }
+    return { res, answer: res.ok ? null : await res.json().catch(() => null) };
+  };
+  let { res, answer } = await say();
+  if (needsTitle(answer)) ({ res, answer } = await say({ thread_name: forumTitle(titled(text).title) }));
+  if (res.ok) return;
+  if (res.status >= 300 && res.status < 400) throw new Error(`Fluxer redirected (${res.status}); copy the webhook’s link again`);
+  throw new Error(fluxerProblem(res.status, answer) || `Fluxer answered ${res.status}`);
+}
+
 async function post(url, text, json) {
   if (typeof url === 'object') return push(url, text);
+  if (isFluxer(url)) return toFluxer(url, text);
   let body;
   if (/discord(app)?\.com\/api\/webhooks/.test(url)) body = { content: clip(text, DISCORD_MAX), username: BRAND.name };
   else if (/hooks\.slack\.com/.test(url)) body = { text };

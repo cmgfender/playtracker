@@ -331,6 +331,34 @@ describe('webhook: a message too long for Discord', () => {
     assert.equal(slack.text, long);
     assert.equal(plain.text, long);
   });
+
+  test('Fluxer gets a chat message on any server, a titled post in a forum, and says what is wrong', async () => {
+    const token = 'aB1'.repeat(22).slice(0, 64); const at = `http://chat.local:8080/api/webhooks/1234567890123456789/${token}`;
+    const long = `Vestigo · your week\n${Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n')}`;
+    const sent = []; let answers = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => { sent.push([url, JSON.parse(opts.body)]); return answers.shift() || Response.json({ id: '1' }); };
+    const no = (code, status) => Response.json({ code }, { status });
+    try {
+      await sendSummary(at, { minutes: 1 }, long);
+      const [url, body] = sent[0];
+      assert.equal(url, `${at}?wait=true`);
+      assert.deepEqual([body.username, body.allowed_mentions, body.thread_name], ['Vestigo', { parse: [] }, undefined]);
+      assert.ok(body.content.length <= 1900 && body.content.endsWith('…'));
+      await sendSummary(`${at}?thread_id=1111111111111111111`, { minutes: 1 }, 'x');
+      assert.equal(sent[1][0], `${at}?wait=true&thread_id=1111111111111111111`);
+      answers = [no('WEBHOOK_FORUM_TARGET_REQUIRED', 400)];
+      await sendSummary(at, { minutes: 1 }, long);
+      assert.equal(sent.at(-1)[1].thread_name, 'Your week');
+      for (const [answer, says] of [[no('UNKNOWN_WEBHOOK', 404), /no longer knows that webhook/], [no('CONTENT_BLOCKED', 403), /blocks a word/], [new Response('', { status: 302 }), /redirected/], [new Response('<html>', { status: 502 }), /answered 502/]]) {
+        answers = [answer];
+        await assert.rejects(sendSummary(at, { minutes: 1 }, 'x'), (e) => says.test(e.message) && !e.message.includes(token));
+      }
+      // an address that only looks a little like one still gets JSON, as before
+      await sendSummary('https://n8n.example/webhooks/1234567890123456789/abc', { minutes: 1 }, 'x');
+      assert.equal(sent.at(-1)[1].event, 'summary.weekly');
+    } finally { globalThis.fetch = real; }
+  });
 });
 
 test('migration 12: a stored rarity of 0 becomes unknown; a played game is no wish; real rarities and wishes stay', async () => {

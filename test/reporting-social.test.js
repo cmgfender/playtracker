@@ -1,9 +1,9 @@
-// Posting a finished game to Mastodon, Bluesky, Discord, Slack and Matrix, against stand-ins that keep to their documented APIs.
+// Posting a finished game to Mastodon, Bluesky, Discord, Fluxer, Slack and Matrix, against stand-ins that keep to their documented APIs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
-import { mastodon, bluesky, discord, slack, matrix, words } from '../src/reporting/social.js';
+import { mastodon, bluesky, discord, fluxer, slack, matrix, words } from '../src/reporting/social.js';
 import { dayKey } from '../src/services/stats.js';
 import { importRows } from '../src/services/importer.js';
 
@@ -159,6 +159,67 @@ test('a choice is one of what is offered, and the first one unless picked', asyn
   assert.equal(field().options[0][0], 'public'); r.configure('mastodon', { config: CONFIG.mastodon }); assert.equal(field().value, 'public');
   for (const [v] of field().options) { r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: v } }); assert.equal(field().value, v); }
   assert.throws(() => r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: 'everyone' } }));
+});
+
+// Fluxer's server as its own code answers (fluxer_api WebhookService): a repeated nonce is the same message for
+// five minutes, and a forum takes no message without a title.
+const TOKEN = 'Ab3'.repeat(22).slice(0, 64); const FLUX = `https://chat.example.test/api/webhooks/1234567890123456789/${TOKEN}`;
+function fluxerServer({ forum = false, blocks } = {}) {
+  const s = { said: [], nonces: new Map(), threads: [] }; const no = (code, status = 400) => Response.json({ code, message: 'x' }, { status });
+  s.fetch = async (url, o) => {
+    assert.equal(o.redirect, 'manual'); const u = new URL(url);
+    if (u.origin + u.pathname !== FLUX) return no('UNKNOWN_WEBHOOK', 404);
+    if (o.method === 'GET') return Response.json({ id: '1', guild_id: '3', channel_id: '2', name: 'Games', avatar: null, type: 1, token: TOKEN });
+    assert.equal(u.searchParams.get('wait'), 'true'); const b = JSON.parse(o.body); assert.deepEqual(b.allowed_mentions, { parse: [] }); assert.match(b.nonce, /^[0-9a-f]{32}$/);
+    const thread = u.searchParams.get('thread_id');
+    if (forum && !thread && !b.thread_name) return no('WEBHOOK_FORUM_TARGET_REQUIRED');
+    if (!forum && b.thread_name) return no('WEBHOOK_THREAD_NAME_REQUIRES_FORUM');
+    if (blocks && b.content.includes(blocks)) return no('CONTENT_BLOCKED', 403);
+    const had = s.nonces.get(b.nonce); if (had > Date.now() - 300_000) return Response.json({ id: '9' });
+    s.nonces.set(b.nonce, Date.now()); s.said.push(b.content); s.threads.push(thread || b.thread_name || null); return Response.json({ id: '9' });
+  };
+  return s;
+}
+const fluxerOf = (s, link = FLUX) => { const l = library(); const r = new Reporting({ db: l.db, settings: l.settings, fetch: s.fetch, targets: [fluxer] }); r.configure('fluxer', { config: { link }, on: true }); return { ...l, r }; };
+
+test('fluxer: one message per finished game, on any server, its title shown as it is', async () => {
+  const s = fluxerServer(); const { db, add, r } = fluxerOf(s); const a = add('*Asterix* & @everyone_', { minutes: 120 });
+  assert.match((await r.test('fluxer', { link: `${FLUX}/` })).message, /“Games”/);
+  beat(db, a); await r.send('fluxer'); await r.send('fluxer');
+  assert.deepEqual(s.said, ['I finished \\*Asterix\\* & \\@everyone\\_ after 2 hours.']);
+  const st = r.status('fluxer'); assert.ok(!JSON.stringify(st).includes(TOKEN), 'the link is a password'); assert.match(st.where, /chat\.example\.test/);
+  for (const link of ['https://fluxer.com/api/webhooks/1234567890123456789/', 'x', 'ftp://a.test/webhooks/1234567890123456789/' + TOKEN, FLUX.replace('chat.', 'me:pw@chat.')]) assert.throws(() => r.configure('fluxer', { config: { link } }), /not a Fluxer webhook link/, link);
+  assert.throws(() => r.configure('fluxer', { config: { link: LINK } }), /Discord link/);
+  for (const link of [`https://api.fluxer.app/v1/webhooks/1234567890123456789/${TOKEN}`, `http://192.168.1.5:8080/api/webhooks/1234567890123456789/${TOKEN}`]) r.configure('fluxer', { config: { link } });
+  await assert.rejects(r.test('fluxer', { link: FLUX.replace('Ab3', 'xyz') }), /no longer knows that webhook/);
+});
+
+test('fluxer: a forum gets a post for each game, and a link with a thread posts there', async () => {
+  const s = fluxerServer({ forum: true }); const { db, add, r } = fluxerOf(s); beat(db, add('Hades')); beat(db, add('y'.repeat(150))); await r.send('fluxer');
+  assert.deepEqual(s.threads, ['Hades', `${'y'.repeat(99)}…`]);
+  const t = fluxerServer({ forum: true }); const w = fluxerOf(t, `${FLUX}?thread_id=1111111111111111111&x=1`); beat(w.db, w.add('Hades')); await w.r.send('fluxer');
+  assert.deepEqual(t.threads, ['1111111111111111111']);
+});
+
+test('fluxer: one game its word filter blocks does not hold up the next', async () => {
+  const s = fluxerServer({ blocks: 'Rude' }); const { db, add, r } = fluxerOf(s); beat(db, add('Rude Game')); beat(db, add('Celeste')); await r.send('fluxer').catch(() => {});
+  assert.deepEqual(s.said, ['I finished Celeste after 1.5 hours.']);
+});
+
+test('fluxer: whatever it answers, a game is never told twice, and a lost answer is asked again while Fluxer knows the message', async (t) => {
+  await damaged(async (spoil, what) => {
+    const s = fluxerServer(); const { db, add, r } = fluxerOf(s); beat(db, add('A')); beat(db, add('B'));
+    r.fetch = spoil(s.fetch); await r.send('fluxer').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    r.fetch = s.fetch; await r.send('fluxer'); await r.send('fluxer');
+    assert.deepEqual([...s.said].sort(), ['I finished A after 1.5 hours.', 'I finished B after 1.5 hours.'], what);
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const arrives of [true, false]) {
+    const s = fluxerServer(); const { db, add, r } = fluxerOf(s); beat(db, add('A'));
+    r.fetch = async (...x) => { if (x[1].method !== 'GET') { if (arrives) await s.fetch(...x); throw new TypeError('fetch failed'); } return s.fetch(...x); };
+    await assert.rejects(r.send('fluxer')); t.mock.timers.tick(6 * 60_000); r.fetch = s.fetch; await r.send('fluxer');
+    assert.equal(s.said.length, arrives ? 1 : 0, 'after five minutes it would rather miss one than post it twice'); assert.equal(r.status('fluxer').pending, 0);
+  }
 });
 
 const HOOK = `https://hooks.slack.com/services/T${'0'.repeat(8)}/B${'0'.repeat(8)}/${'x'.repeat(24)}`; // (the shape of a link, and nobody's)

@@ -152,6 +152,10 @@ describe('Vestigo web UI, polish', UI, () => {
       await page.locator('.set-hit').first().click();
       await page.locator('#reporting.on [data-rep="discord"][open]').waitFor();
       await page.locator('.set-back').click();
+      // (Fluxer is found the same two ways)
+      await page.locator('#set-q').fill('fluxer');
+      await page.locator('.set-hit', { hasText: /^\s*Fluxer\s*Report to other apps/ }).waitFor();
+      await page.locator('.set-hit', { hasText: /Webhook URL\s*Notifications/ }).waitFor();
       await page.locator('#set-q').fill('discord');
       const webhook = page.locator('.set-hit', { hasText: /Webhook URL\s*Notifications/ });
       await webhook.click();

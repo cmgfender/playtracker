@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise'
+  webhook_kind: 'webhook',    // 'webhook' (Discord, Fluxer, Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise'
   webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server, Apprise's /notify/ address with its key
   webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token, Apprise login (optional, name:password); never sent to the browser
   webhook_chat: '',           // Telegram chat id, Apprise tag (optional)
