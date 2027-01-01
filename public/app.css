@@ -3305,7 +3305,7 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sl-grid.sl-others { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
 .sl-card.sl-new { min-height: 92px; padding: 12px 14px; border-radius: 16px; }
 .sl-card.sl-new .ttl { max-width: none; font-size: 1rem; }
-.sl-card.sl-new .ttl.long { font-size: .86rem; } /* (a name of one long word stays whole) */
+.sl-card.sl-new .ttl.long { font-size: .8rem; letter-spacing: -.02em; } /* (a name of one long word stays whole) */
 .sl-new .yrs { display: block; }
 html.big-type .sl-grid.sl-others { grid-template-columns: 1fr; }
 #fr-others > .btn { display: flex; margin: 18px auto 0; }

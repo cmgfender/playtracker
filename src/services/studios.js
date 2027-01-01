@@ -160,7 +160,7 @@ function picksFor(items, lines, now) {
   // the rest from what you have waiting, the newest first
   for (const it of [...sorted].reverse()) {
     if (picks.length >= 3) break;
-    if (it.state === 'owned' && it.kind !== 'other' && !picks.some((p) => p.key === it.key)) picks.push({ key: it.key, title: it.title, year: it.year, why: 'yours', state: it.state, game_id: it.game?.id ?? it.via?.game_id ?? null, ...(it.via ? { via: it.via.title } : {}) });
+    if (it.state === 'owned' && it.kind !== 'other' && !picks.some((p) => p.key === it.key || it.of.some((o) => o.key === p.key))) picks.push({ key: it.key, title: it.title, year: it.year, why: 'yours', state: it.state, game_id: it.game?.id ?? it.via?.game_id ?? null, ...(it.via ? { via: it.via.title } : {}) });
   }
   return picks;
 }

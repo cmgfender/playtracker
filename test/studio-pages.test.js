@@ -98,3 +98,12 @@ test('a studio with no list is told by the series of yours behind it, and who it
   assert.deepEqual(f.alongside, [{ id: 'd-helper', name: 'Helper', games: 1 }]);
   assert.equal(new Set(f.items.map((it) => it.game.id)).size, 3);
 });
+
+test('what to play next does not offer a game and its new edition both', async (t) => {
+  const h = await app(t);
+  await logSession(h, await addGame(h, 'Elden Ring'), local(2026, 12, 1, 10), 60);
+  await addGame(h, 'Dark Souls II');
+  await addGame(h, 'Dark Souls II: Scholar of the First Sin');
+  const titles = (await studio(h, 'd-fromsoftware')).picks.map((p) => p.title);
+  assert.equal(titles.filter((x) => x.startsWith('Dark Souls II')).length, 1, titles.join(', '));
+});
