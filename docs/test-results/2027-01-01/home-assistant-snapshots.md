@@ -9,3 +9,5 @@ Tested January 1 against server main at 97de4df. Both new cases failed before th
 Node 26.15.1 local synthetic measurement with 5,000 games, four accounts holding 1,289,023 bytes of state, four warmups and 100 snapshots. Median fell from 3.745 to 1.578 ms and p95 from 6.411 to 2.616 ms. Local timings vary with machine load.
 
 194 focused server tests passed without skips across Home Assistant, timers and reporting. The optional timing sweep passed another 2,844 combinations of overlapping sensors, late totals, missing stops, reporting order and play length. HTTP checks used the server handlers in memory. No live services or customer data used.
+
+Checked alongside #818 at b702388. Kept its dashboard calculation and the local calendar boundaries for platforms and trophies. All 200 combined Home Assistant, timer, reporting and glance checks passed with no skips.

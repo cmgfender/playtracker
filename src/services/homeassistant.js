@@ -10,7 +10,7 @@ import { HttpError, recordId } from '../util.js';
 import { roundedDays } from './chart-minutes.js';
 import { newsSince, signInEnds } from './alerts.js';
 import { finishForecast, backlogReality } from './forecast.js';
-import { glance, widgetCover } from './glance.js';
+import { homeGlance, widgetCover } from './glance.js';
 import { consoleKey, PLAYED_ON } from './playedon.js';
 import { addDays, startOfDay, computeStreaks, dailyTotals, dayKey, lifetime, memo, streakDays, unmemoized } from './stats.js';
 import { finishedIn } from './statusdates.js';
@@ -112,7 +112,7 @@ function lastPlayed(db) {
 function figures(db, weekStartsOn, now) {
   const today = dayKey(now);
   return memo(db, `home-figures:${today}:${weekStartsOn}`, () => {
-    const g = glance(db, { weekStartsOn, now });
+    const g = homeGlance(db, { weekStartsOn, now });
     const from = dayKey(addDays(now, -6));
     const week = new Map(db.prepare('SELECT platform, SUM(minutes) m FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? AND day <= ? GROUP BY platform').all(from, today).map((r) => [r.platform, r.m]));
     const all = db.prepare('SELECT platform, SUM(playtime_min) m FROM entries WHERE excluded = 0 GROUP BY platform HAVING m > 0 ORDER BY m DESC').all();
@@ -171,7 +171,7 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
   }
   const t = timerState(db, now);
   const tg = t.running && t.game ? game.get(t.game.id) : null;
-  const g = glance(db, { weekStartsOn, now });
+  const g = homeGlance(db, { weekStartsOn, now });
   const last = lastPlayed(db);
   const streak = computeStreaks(streakDays(db), now);
   const home = homeSettings(db);
