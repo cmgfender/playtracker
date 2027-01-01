@@ -10,3 +10,9 @@
 - On Node 26, 111 focused server and account tests passed locally, none skipped. HTTP tests used the application handlers with an in-memory transport. Lint and JavaScript type checks passed. No live library was used.
 
 The Windows job exercises the compiled helper and resource limits. Linux tests use temporary launcher records and scheduler substitutes. Browser cases cover phone and desktop. Check those results separately. A real interactive Windows tray, Smart App Control and Steam Deck hardware still need hands-on verification.
+
+### Windows follow-up
+
+The [first Windows run](https://github.com/cmgfender/playtracker/actions/runs/53218168937/job/164802316159) passed all 11 cases. The executable was 55,808 bytes. With 138 processes, private memory was 36.35 MiB and CPU averaged 3.1 ms per look. This is a measurement on one runner, with the test interval shortened to two seconds.
+
+A pending request could hold Quit or Pause until timeout. Cancel the request when the player changes permissions, pauses or quits. Refresh the tray when status changes without an extra polling timer. Drop the history of unrelated paths, only collect optional app names when enabled, and clear the game index on pause. Added an isolated Windows check exercising the menu callbacks with a stalled local server.

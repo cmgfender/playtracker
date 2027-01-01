@@ -123,6 +123,74 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.ok(!fs.existsSync(home)); assert.deepEqual(await pids(), []);
   });
 
+  // Exercise the real menu callbacks in a disposable process. No remote control endpoint in the installer.
+  test('tray choices, local pause, bounded quit and unsent session privacy', async () => {
+    const dir = path.join(root, 'Tray check'); fs.mkdirSync(dir);
+    const file = path.join(dir, 'test.cs'), bin = path.join(dir, 'test.exe');
+    const tool = fs.readFileSync(path.resolve('public/helper/windows.ps1'), 'utf8').split("$Source = @'")[1].split("\n'@")[0];
+    const spec = String.raw`
+static partial class Helper {
+  static void Require(bool yes, string why) { if (!yes) throw new Exception(why); }
+  static Forms.MenuItem Button(Forms.Menu.MenuItemCollection items, string title) {
+    foreach (Forms.MenuItem item in items) if (item.Text == title) return item;
+    throw new Exception(title);
+  }
+  public static void Verify(string address) {
+    server = address; key = new string('a',64);
+    Options("pcgames");
+    Thread tray = new Thread(Tray); tray.SetApartmentState(ApartmentState.STA); tray.IsBackground = true; tray.Start();
+    Require(SpinWait.SpinUntil(delegate { return trayControl != null || quit; }, 8000), "tray unavailable");
+    Forms.Control control = trayControl;
+    Require(control != null, "tray not created");
+    control.Invoke(new Action(delegate {
+      Forms.Menu.MenuItemCollection menu = control.ContextMenu.MenuItems;
+      Button(menu, "Pause tracking").PerformClick();
+      Require(paused && File.Exists(PauseFile), "pause not persisted");
+      Button(Button(menu,"Sharing settings").MenuItems,"Show live play").PerformClick();
+    }));
+    long at = Now();
+    playing.Add(new Play { Store="ea", Title="A", Start=at-120000 });
+    StopTiming(at);
+    Require(played.Count == 1 && played[0].End == at && playing.Count == 0, "session cut");
+    Require(requested == "pcgames,live", "menu did not select live");
+    ApplySharing(Interlocked.Exchange(ref requested,null), at);
+    Require(paused && File.Exists(PauseFile), "a setting resumed tracking");
+    Options("galaxy"); LoadSettings();
+    Require(Timing && Live && !SendName && !Games.Stores && !Games.Folders, "incorrect persisted settings");
+    control.Invoke(new Action(delegate { Button(control.ContextMenu.MenuItems, "Resume tracking").PerformClick(); }));
+    Require(!paused && !File.Exists(PauseFile), "resume");
+    ApplySharing("galaxy", at);
+    Require(played.Count == 0 && !Timing && !Live && !Body(played,null).Contains("watch"), "disabled scope");
+    Require(!File.ReadAllText(StateFile).Contains("played\t"), "queue still on disk");
+    Thread waiting = new Thread(new ThreadStart(delegate { try { Post("{\"check\":true}"); } catch (Exception) { } }));
+    waiting.IsBackground = true; waiting.Start();
+    Require(SpinWait.SpinUntil(delegate { return Interlocked.CompareExchange(ref sending,null,null) != null; }, 8000), "no pending report");
+    Thread.Sleep(300);
+    Require(waiting.IsAlive, "server did not hold the request");
+    control.Invoke(new Action(delegate { Button(control.ContextMenu.MenuItems, "Quit until next sign-in").PerformClick(); }));
+    Require(quit && waiting.Join(4000), "quit waited for the server");
+    PostThreadMessage(trayId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+    Require(tray.Join(3000), "did not exit");
+  }
+}
+class TrayCheck {
+  public static void Main(string[] args) {
+    try { Helper.Verify(args[0]); Console.WriteLine("Tray OK"); }
+    catch (Exception e) { Console.WriteLine(e.ToString()); }
+  }
+}`;
+    fs.writeFileSync(file, tool.replace('static class Helper {', 'static partial class Helper {') + spec);
+    const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe');
+    const compile = await run(compiler, ['/nologo', '/main:TrayCheck', '/r:System.dll', '/r:System.Core.dll', '/r:System.Security.dll', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/out:' + bin, file]);
+    assert.ok(fs.existsSync(bin), compile);
+    const stalled = http.createServer(req => { req.resume(); });
+    await new Promise(resolve => stalled.listen(0, '127.0.0.1', resolve));
+    try {
+      const output = await run(bin, ['http://127.0.0.1:' + stalled.address().port], { timeout: 25_000 });
+      assert.match(output, /Tray OK/, output);
+    } finally { stalled.closeAllConnections(); stalled.close(); }
+  });
+
   test('Galaxy-only starts without game detection, a real PC name or a report dump', async () => {
     seen.length = 0;
     const out = await ps(PC_LINE.windows({ at: base, key: token, sums, share: 'galaxy' }));

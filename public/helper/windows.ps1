@@ -312,12 +312,15 @@ static class Games {
   }
 
   /** Reads what each store wrote down about the games it installed. */
-  public static void List() {
+  public static void Clear() {
     at.Clear(); roots.Clear(); steam.Clear(); xbox.Clear(); packages.Clear(); games.Clear(); apps.Clear();
+  }
+  public static void List() {
+    Clear();
     Each(@"SOFTWARE\GOG.com\Games", delegate(string id, RegistryKey k) { if (Get(k, "dependsOn") == "") Add("gog", id, Get(k, "gameName"), Get(k, "path")); });
     Each(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", delegate(string name, RegistryKey k) {
       string title = Get(k, "DisplayName"), folder = Get(k, "InstallLocation"), off = Get(k, "UninstallString");
-      Add(null, null, title, folder);
+      if (Folders) Add(null, null, title, folder);
       Match m;
       if ((m = Regex.Match(off, @"Battle\.net.*--uid=""?([\w.-]+)")).Success) { if (m.Groups[1].Value != "battle.net") Add("battlenet", m.Groups[1].Value, title, folder); }
       else if ((m = Regex.Match(name, @"^Uplay Install (\d+)$")).Success) Add("ubisoft", m.Groups[1].Value, title, folder);
@@ -444,7 +447,6 @@ static class Helper {
 
   // ---------- looking ----------
   static Dictionary<uint, string> known = new Dictionary<uint, string>();
-  static HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   static List<Proc> procs = new List<Proc>();
   static uint session; static long listed, looked, sentAt, tryAt, readAt; static int failed;
   static bool newProgram, galaxyOpen, due, whole; static string galaxyMark = "", galaxyText;
@@ -483,8 +485,8 @@ static class Helper {
     if (h == IntPtr.Zero) return;
     StringBuilder path = new StringBuilder(1024); uint length = 1024; long born, ended, a, b;
     if (Win.QueryFullProcessImageNameW(h, 0, path, ref length) && !Games.Ignored(path.ToString()) && Win.GetProcessTimes(h, out born, out ended, out a, out b)) {
-      if (paths.Count > 5000) paths.Clear();
-      if (paths.Add(path.ToString())) newProgram = true;
+      // A rescan is rate limited. No history of paths for unrelated programs is needed.
+      newProgram = true;
       Game g = Games.Of(path.ToString(), parent);
       if (g != null && (Games.Stores || (g.Store != "steam" && g.Store != "xbox"))) { procs.Add(new Proc { Handle = h, Pid = pid, Game = g, Born = FromFile(born) }); return; }
     }
@@ -566,6 +568,16 @@ static class Helper {
   }
 
   sealed class Answer { public int Status; public string Text; public bool Genuine; }
+  static HttpWebRequest sending;
+  static void CancelReport() {
+    HttpWebRequest active = Interlocked.Exchange(ref sending, null);
+    if (active != null) try { active.Abort(); } catch (WebException) { }
+    Wake.Set();
+  }
+  static void Quit() {
+    quit = true;
+    CancelReport();
+  }
   static Answer Post(string body, bool installing = false) {
     number = Math.Max(number + 1, Now()); if (!installing) Save(); // (a number is never used twice, even if this stops right here)
     string n = number.ToString(), sum = Sha(body);
@@ -573,7 +585,13 @@ static class Helper {
     r.Method = "POST"; r.ContentType = "application/json"; r.UserAgent = "Vestigo-PC-Game-Tool"; r.AllowAutoRedirect = false; r.KeepAlive = false;
     r.Timeout = r.ReadWriteTimeout = 60000; r.ServicePoint.Expect100Continue = false;
     r.Headers["Authorization"] = "Vestigo1 " + Sha("id:" + key).Substring(0, 16) + ":" + n + ":" + sum + ":" + Sign("POST", Report, n, sum);
-    byte[] bytes = Encoding.UTF8.GetBytes(body);
+    Interlocked.Exchange(ref sending, r);
+    try {
+      if (paused || quit || Interlocked.CompareExchange(ref requested, null, null) != null) throw new Problem("Report cancelled.");
+      return SendReport(r, Encoding.UTF8.GetBytes(body), n);
+    } finally { Interlocked.CompareExchange(ref sending, null, r); }
+  }
+  static Answer SendReport(HttpWebRequest r, byte[] bytes, string n) {
     HttpWebResponse a;
     try { using (Stream s = r.GetRequestStream()) s.Write(bytes, 0, bytes.Length); a = (HttpWebResponse)r.GetResponse(); }
     catch (WebException e) {
@@ -613,6 +631,7 @@ static class Helper {
     Answer a = null; string problem = null;
     if (paused || quit || Interlocked.CompareExchange(ref requested, null, null) != null) return;
     try { a = Post(body); } catch (Problem e) { problem = e.Message; }
+    if (a == null && (paused || quit || Interlocked.CompareExchange(ref requested, null, null) != null)) return;
     // Do not leave a second, readable copy of the entire outgoing library on disk.
     if (a != null && a.Genuine && a.Status == 410) { Leave(); return; }
     if (a != null && a.Genuine && a.Status == 200) {
@@ -626,7 +645,7 @@ static class Helper {
         return;
       }
       if (held) {
-        File.Delete(HoldFile); held = false; due = true; floor = Now();
+        File.Delete(HoldFile); held = false; due = true; floor = Now(); Wake.Set();
         return;
       }
       played.RemoveRange(0, over.Count);
@@ -695,6 +714,13 @@ static class Helper {
   static volatile string status = "Starting";
   static long stopped;
   static int trayId;
+  static volatile Forms.Control trayControl;
+  static Action refreshTray;
+  static void RefreshStatus() {
+    Forms.Control control = trayControl;
+    if (control == null) return;
+    try { control.BeginInvoke(refreshTray); } catch (InvalidOperationException) { }
+  }
   [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
   [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
   [DllImport("user32.dll")] static extern bool PostThreadMessage(int id, uint message, IntPtr w, IntPtr l);
@@ -716,7 +742,7 @@ static class Helper {
     if (value) Write(PauseFile, "Paused from the Vestigo tray menu.");
     else File.Delete(PauseFile);
     if (value) Interlocked.CompareExchange(ref stopped, Now(), 0);
-    paused = value; Wake.Set();
+    paused = value; CancelReport();
   }
   static void OpenAccounts() {
     Uri u;
@@ -766,18 +792,34 @@ static class Helper {
       }
       if (!removing && flag == "pcgames" && Forms.MessageBox.Show("Check running programs on this PC every 30 seconds and send finished game sessions to " + new Uri(server).Authority + "?", "Turn on game detection?", Forms.MessageBoxButtons.OKCancel) != Forms.DialogResult.OK) return;
       if (removing && (requiresTiming && flag != "live" || flag == "pcgames") && Forms.MessageBox.Show("Unsent sessions for the games you turn off will be discarded. Saved games in Vestigo will stay.", "Change game tracking?", Forms.MessageBoxButtons.OKCancel) != Forms.DialogResult.OK) return;
-      Interlocked.Exchange(ref requested, string.Join(",", enabled.ToArray())); Wake.Set();
+      Interlocked.Exchange(ref requested, string.Join(",", enabled.ToArray())); CancelReport();
     };
   }
   static void Tray() {
     try {
+      using (Forms.Control control = new Forms.Control())
       using (Forms.NotifyIcon icon = new Forms.NotifyIcon())
       using (Forms.ContextMenu menu = new Forms.ContextMenu())
       using (Drawing.Icon active = Badge(false))
       using (Drawing.Icon idle = Badge(true)) {
         trayId = GetCurrentThreadId();
+        // Marshal changes to the tray's UI thread only when state changes. No UI timer.
+        control.CreateControl();
         Forms.MenuItem state = menu.MenuItems.Add("Vestigo"); state.Enabled = false;
         menu.MenuItems.Add("Open Vestigo accounts", delegate { OpenAccounts(); });
+        menu.MenuItems.Add("What leaves this PC?", delegate {
+          string options = "," + share + ",";
+          string summary = "Reports go to " + new Uri(server).Authority + ".\n\n";
+          if (options.Contains(",galaxy,")) summary += "Galaxy sends GOG and Epic game IDs, titles, play totals, last play and your Galaxy profile number.\n\n";
+          if (options.Contains(",pcgames,")) summary += "Every 30 seconds Vestigo checks running programs on this PC. Recognized games send titles, IDs, stores and session times. " +
+            (options.Contains(",live,") ? "Live play is on." : "Live play is off.") + "\n\n";
+          else summary += "Running game detection is off.\n\n";
+          if (options.Contains(",stores,")) summary += "Steam and Xbox timing includes your Steam ID.\n";
+          if (options.Contains(",folders,") || options.Contains(",custom,")) summary += "A game folder name can become its title.\n";
+          summary += (options.Contains(",name,") ? "Your PC name is shared." : "Your PC name stays here.") +
+            " Settings are included. Program paths stay here.\n\nPause here to stop checks, including contact with Vestigo. Launcher totals can catch up after you resume.";
+          Forms.MessageBox.Show(summary, "Vestigo PC Game Tool (alpha)");
+        });
         Forms.MenuItem details = menu.MenuItems.Add("Sharing settings");
         details.MenuItems.Add(new Uri(server).Authority.Replace("&", "&&")).Enabled = false;
         details.MenuItems.Add("-");
@@ -791,30 +833,36 @@ static class Helper {
         menu.MenuItems.Add("-");
         Forms.MenuItem pause = menu.MenuItems.Add("Pause");
         Action update = delegate {
-          icon.Icon = paused || held ? idle : active;
-          icon.Text = "Vestigo (alpha) - " + (paused ? "paused here" : held ? "paused in Accounts" : Timing ? "game tracking" : "Galaxy only");
+          Drawing.Icon badge = paused || held ? idle : active;
+          if (icon.Icon != badge) icon.Icon = badge;
+          string mode = paused ? "paused here" : held ? "paused in Accounts" : Timing ? (Live ? "live play" : "sessions") : "Galaxy only";
+          string tip = "Vestigo (alpha) - " + mode + (paused || held ? "" : " - " + status);
+          icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
           state.Text = paused ? "Paused on this PC" : held ? "Paused in Vestigo accounts" : "Vestigo (alpha) - " + status;
-          pause.Text = paused ? "Resume tracking" : "Pause tracking";
+          pause.Text = paused ? (held ? "Resume local checks" : "Resume tracking") : "Pause tracking";
         };
         pause.Click += delegate {
           try { SetPaused(!paused); update(); }
           catch (Exception e) { Forms.MessageBox.Show(e.Message, "Could not change tracking"); }
         };
-        menu.MenuItems.Add("Quit until next sign-in", delegate { quit = true; Wake.Set(); });
+        menu.MenuItems.Add("Quit until next sign-in", delegate { Quit(); });
         menu.Popup += delegate { update(); };
-        icon.ContextMenu = menu; icon.DoubleClick += delegate { OpenAccounts(); };
+        icon.ContextMenu = menu; control.ContextMenu = menu;
+        icon.DoubleClick += delegate { OpenAccounts(); };
+        refreshTray = update; trayControl = control;
         update(); icon.Visible = true;
         if (!quit) Forms.Application.Run();
         icon.Visible = false;
       }
     } catch (Exception e) { Log("Tray unavailable. Tracking stopped. " + e.Message); }
-    finally { quit = true; Wake.Set(); }
+    finally { trayControl = null; Quit(); }
   }
 
   // Cut sessions at the pause, forget open handles and never backdate a resumed game to its launch.
   static void StopTiming(long at, bool discard = false) {
     foreach (Proc p in procs) Win.CloseHandle(p.Handle);
-    procs.Clear(); known.Clear(); paths.Clear(); before.Clear();
+    procs.Clear(); known.Clear(); Games.Clear(); before.Clear(); steamUser = null;
+    galaxyText = null;
     if (discard) { playing.Clear(); played.Clear(); }
     foreach (Play p in playing) {
       p.End = p.End > 0 ? Math.Min(p.End, at) : at;
@@ -843,12 +891,14 @@ static class Helper {
       Thread tray = new Thread(Tray); tray.SetApartmentState(ApartmentState.STA); tray.IsBackground = true; tray.Start();
       try {
         while (!quit) {
+          string was = status, shared = share; bool wasHeld = held;
           try {
             long now = Now(), boundary = Interlocked.Exchange(ref stopped, 0);
             if (boundary > 0) { StopTiming(boundary); floor = now; due = true; }
             string next = Interlocked.Exchange(ref requested, null);
             if (next != null && next != share) ApplySharing(next, now);
-            if (paused && !quit) { Wake.WaitOne(); floor = Now(); due = true; continue; }
+            if (quit) break;
+            if (paused) { Wake.WaitOne(); floor = Now(); due = true; continue; }
             if (!held && Timing) {
               if (looked != 0 && now - looked > look * 1000L + 180000) Slept(looked, now);
               looked = now; Look(now);
@@ -858,9 +908,11 @@ static class Helper {
             looked = Now();
           } catch (OperationCanceledException) { return 0; }
           catch (Exception e) { status = "Check last-run.txt"; Log(e.Message); }
+          if (was != status || shared != share || held != wasHeld) RefreshStatus();
           if (!quit) Wake.WaitOne(look * (held || !Timing ? 20000 : 1000));
         }
-        StopTiming(Now());
+        long stop = Interlocked.Exchange(ref stopped, 0);
+        StopTiming(stop > 0 ? stop : Now());
         return 0;
       } finally {
         quit = true;
