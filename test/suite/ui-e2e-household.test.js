@@ -991,3 +991,23 @@ test('Household • a gateway interruption never spends the invitation or sends 
   assert.deepEqual(redirected,[]);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+test('Household • an unlock the browser did not keep explains the next step and supports a normal retry', {skip:skipReason || false,timeout:30000},async t=>{
+  const {phone,origin,rec}=await phoneFixture(t);
+  await phone.goto(origin+'/');
+  const unlock=async()=>{
+    await phone.locator('.hh-welcome [name=name]').fill('Alex');
+    await phone.locator('.hh-welcome [name=password]').fill('my owner pass');
+    await phone.getByRole('button',{name:'Unlock',exact:true}).click();
+  };
+  // Simulate a successful receipt followed by an empty cookie jar.
+  await phone.route('**/household/unlock',route=>route.fulfill({
+    headers:{'X-Vestigo-Household':'1'},json:{me:{id:'sample'},device:'fresh'},
+  }),{times:1});
+  await unlock();
+  await phone.getByText(/cookies are allowed/).waitFor();
+  assert.equal(await phone.locator('.shell').count(),0);
+  await unlock();
+  await phone.locator('.shell').waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
