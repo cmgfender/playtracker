@@ -17,7 +17,7 @@ import { Igdb, tidyTimes } from './services/igdb.js';
 import { SteamReviews } from './services/steamreviews.js';
 import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
-import { coversFrom } from './services/fluxercards.js';
+import { coversFrom } from './services/chatcards.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
 import { GameTrackProfile } from './services/gametrackprofile.js';

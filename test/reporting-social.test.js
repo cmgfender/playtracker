@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { mastodon, bluesky, discord, fluxer, slack, matrix, words } from '../src/reporting/social.js';
-import { finishedCard } from '../src/services/fluxercards.js';
+import { finishedCard } from '../src/services/chatcards.js';
 import { dayKey } from '../src/services/stats.js';
 import { importRows } from '../src/services/importer.js';
 
@@ -123,13 +123,18 @@ for (const id of ['mastodon', 'bluesky']) {
 }
 
 const LINK = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_0123456789-ABCD';
-function channel() {
-  const s = { said: [] };
+function channel({ forum = false, plain = false, answer } = {}) {
+  const s = { said: [], cards: [], threads: [] }; const no = (code, status = 400) => Response.json({ code, message: 'x' }, { status });
   s.fetch = async (url, o) => {
     assert.equal(o.redirect, 'manual');
     if (o.method === 'GET') return url === LINK ? Response.json({ id: '1', channel_id: '2', name: 'Games' }) : Response.json({ code: 10015 }, { status: 404 });
-    assert.equal(url, `${LINK}?wait=true`); const b = JSON.parse(o.body); assert.deepEqual(b.allowed_mentions, { parse: [] });
-    s.said.push(b.content); return Response.json({ id: '9' });
+    const u = new URL(url); assert.equal(u.origin + u.pathname, LINK); assert.equal(u.searchParams.get('wait'), 'true');
+    const b = JSON.parse(o.body); assert.deepEqual(b.allowed_mentions, { parse: [] });
+    const thread = u.searchParams.get('thread_id'); const card = b.embeds?.[0];
+    if (answer) return no(...answer);
+    if (forum && !thread && !b.thread_name) return no(220001);
+    if (card && plain) return no(50035);
+    s.said.push(card ? card.title : b.content); s.cards.push(card || null); s.threads.push(thread || b.thread_name || null); return Response.json({ id: '9' });
   };
   return s;
 }
@@ -140,10 +145,26 @@ test('discord: one message per finished game, its title shown as it is', async (
   const a = add('*Asterix* & @everyone_', { minutes: 120 });
   assert.match((await r.test('discord', { link: LINK.replace('discord.com/api', 'canary.discord.com/api/v10') })).message, /“Games”/);
   r.configure('discord', { config: { link: LINK }, on: true }); beat(db, a); await r.send('discord'); await r.send('discord');
-  assert.deepEqual(s.said, ['I finished \\*Asterix\\* & \\@everyone\\_ after 2 hours.']);
+  assert.deepEqual(s.said, ['\\*Asterix\\* & \\@everyone\\_']);
+  assert.deepEqual([s.cards[0].description, s.cards[0].fields[0]], ['I finished this game.', { name: 'Played', value: '2 hours', inline: true }]);
   const st = r.status('discord'); assert.ok(!JSON.stringify(st).includes('abcdefghijkl'), 'the link is a password');
   for (const link of ['https://discord.com.evil.test/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz', 'http://discord.com/api/webhooks/1/2', 'x']) assert.throws(() => r.configure('discord', { config: { link } }), /not a Discord webhook link/);
   await assert.rejects(r.test('discord', { link: LINK.replace('abc', 'xyz') }), /no longer knows that webhook/);
+});
+
+test('discord: a forum gets a post for each game, a thread its messages, and no cards means the words', async () => {
+  const one = async (opts, link = LINK) => {
+    const s = channel(opts); const { db, add, r } = discordOf(s); r.configure('discord', { config: { link }, on: true });
+    beat(db, add('*Hades*', { minutes: 120 })); let error = null; await r.send('discord').catch((e) => { error = e; }); await r.send('discord').catch(() => {});
+    return { ...s, error };
+  };
+  assert.deepEqual((await one({ forum: true })).threads, ['*Hades*']);
+  assert.deepEqual((await one({ forum: true }, `${LINK}?thread_id=1111111111111111111&x=1`)).threads, ['1111111111111111111']);
+  assert.deepEqual((await one({ plain: true })).said, ['I finished \\*Hades\\* after 2 hours.']);
+  assert.deepEqual((await one({ forum: true, plain: true })).said, ['I finished \\*Hades\\* after 2 hours.']);
+  for (const [answer, says] of [[[40067], /wants a tag/], [[160005, 403], /thread is locked/], [[200000], /blocks a word/], [[10003, 404], /not in the webhook/], [[50001, 403], /error \(403\)/]]) {
+    const s = await one({ answer }); assert.match(s.error?.message || '', says); assert.deepEqual(s.said, []);
+  }
 });
 
 test('discord: whatever it answers, a game is never told twice', async () => {

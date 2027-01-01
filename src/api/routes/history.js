@@ -23,7 +23,7 @@ import { originalOf, originalBefore } from '../../services/originals.js';
 import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
-import { coversFrom } from '../../services/fluxercards.js';
+import { coversFrom } from '../../services/chatcards.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';

@@ -15,7 +15,7 @@ import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
 import { destination, sendWebhook } from './webhook.js';
-import { coversFrom } from './fluxercards.js';
+import { coversFrom } from './chatcards.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';

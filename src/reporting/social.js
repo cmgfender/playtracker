@@ -11,8 +11,10 @@ import { ReportError, address, each, request } from './common.js';
 import { libraryGames } from './library.js';
 import { normalizeTitle } from '../services/titles.js';
 import { dayKey } from '../services/stats.js';
-import { fluxerLink, fluxerPost, fluxerProblem, fluxerSay } from '../services/fluxer.js';
-import { finishedCard, plainText } from '../services/fluxercards.js';
+import { postAddress, sayInChannel } from '../services/chatpost.js';
+import { discordLink, discordProblem } from '../services/discord.js';
+import { fluxerLink, fluxerProblem } from '../services/fluxer.js';
+import { finishedCard, plainText } from '../services/chatcards.js';
 
 const DAYS = 7;
 const PER_DAY = 3;
@@ -220,30 +222,45 @@ export const onceEach = (rows, trying, post) => each(rows, async (r) => {
   }
 });
 
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+/** What a Discord or Fluxer card shows, and where it can go, for its notes. */
+const CARD_NOTES = (name) => [CHAT_NOTES[0], `A card has the game’s name and cover, your hours, what you played it on, and your rating if you gave one before it went. ${name} gets the cover from the web, so a picture you added yourself is left out.`, ...CHAT_NOTES.slice(2, -1),
+  'In a forum, each game gets a post of its own. To post in one thread instead, add ?thread_id= and the thread’s ID to the end of the link.', CHAT_NOTES.at(-1)];
+/** The message for one game, for sayInChannel. */
+const cardFor = (r, more = {}) => ({ cards: [finishedCard(r.game)], text: words(r.game, [], plainText), title: r.game.title, more });
+
 export const discord = {
   id: 'discord',
   label: 'Discord',
-  about: 'A short message in a Discord channel when you finish a game.',
+  about: 'A card in a Discord channel when you finish a game: its cover, your hours and your rating.',
   site: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks',
   onPhone: true, fromNow: true,
   unit: 'post',
   fields: [
     { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://discord.com/api/webhooks/...', help: 'In a server you manage, open the channel’s settings, choose Integrations › Webhooks, make one and copy its link. Anyone with the link can post there.' },
   ],
-  notes: CHAT_NOTES,
+  notes: CARD_NOTES('Discord'),
 
   check(config) {
-    const m = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{5,25})\/([\w-]{20,200})\/?(?:\?.*)?$/.exec(String(config.link || '').trim());
-    if (!m) throw new ReportError('That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/', { status: 400, field: 'address' });
-    return { link: `https://discord.com/api/webhooks/${m[1]}/${m[2]}` };
+    const at = discordLink(config.link);
+    if (!at || !/\/\d{5,}\/[\w-]{20,}$/.test(at.link)) throw new ReportError('That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/', { status: 400, field: 'address' });
+    return { link: at.thread ? `${at.link}?thread_id=${at.thread}` : at.link };
   },
-  where: (config) => `webhook ${config.link.split('/').at(-2)}`,
+  where: (config) => `webhook ${/\/webhooks\/(\d+)/.exec(config.link)[1]}`,
   rows: finished('discord'),
 
   batch: 3,
   async send(rows, { config, fetch, trying }) {
     await hook(config, fetch); // (asked first: a server that is off leaves no post in doubt)
-    return onceEach(rows, trying, (r) => request(`${config.link}?wait=true`, { name: 'Discord', fetch, body: { content: words(r.game, [], plainText), allowed_mentions: { parse: [] } } }));
+    return onceEach(rows, trying, async (r) => {
+      const { status, answer } = await sayInChannel(async (body) => {
+        const x = await request(postAddress(discordLink(config.link)), { name: 'Discord', fetch, body, also: [400, 403, 404] });
+        return { status: x.status, answer: x.data };
+      }, cardFor(r), discordProblem);
+      if (status < 400) return answer;
+      const problem = discordProblem(status, answer);
+      throw new ReportError(problem ? capital(problem) : `Discord answered with an error (${status})`, problem && ![200000, 200001, 240000].includes(answer?.code) ? { field: 'address' } : {});
+    });
   },
   async test({ config, fetch }) {
     const { name } = await hook(config, fetch);
@@ -251,19 +268,18 @@ export const discord = {
   },
 };
 async function hook(config, fetch) {
-  const { status, data } = await request(config.link, { name: 'Discord', method: 'GET', fetch, also: [401, 404] });
+  const { status, data } = await request(discordLink(config.link).link, { name: 'Discord', method: 'GET', fetch, also: [401, 404] });
   if (status !== 200) throw new ReportError('Discord no longer knows that webhook. Make a new one and paste its link', { field: 'address' });
   if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Discord does');
   return data;
 }
 
 const KNOWS_NONCE = 4 * 60_000; // (Fluxer knows a message's nonce for five minutes)
-const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
 /** One question to Fluxer, or one message: { status, answer }, with a refusal it can explain left to the caller. */
 async function fluxerAsk(config, fetch, opts) {
   const at = fluxerLink(config.link);
-  const { status, data } = await request(opts.body ? fluxerPost(at) : at.link, { name: 'Fluxer', fetch, also: [400, 403, 404], ...opts });
+  const { status, data } = await request(opts.body ? postAddress(at) : at.link, { name: 'Fluxer', fetch, also: [400, 403, 404], ...opts });
   return { status, answer: data };
 }
 /** What it answered, or its refusal in plain words. */
@@ -289,7 +305,7 @@ export const fluxer = {
   fields: [
     { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://.../webhooks/...', help: 'In a community you manage, open the channel’s settings, choose Webhooks, make one and copy its URL. A Fluxer server of your own works too. Anyone with the link can post there.' },
   ],
-  notes: [CHAT_NOTES[0], 'A card has the game’s name and cover, your hours, what you played it on, and your rating if you gave one before it went. Fluxer gets the cover from the web, so a picture you added yourself is left out.', ...CHAT_NOTES.slice(2, -1), 'In a forum, each game gets a post of its own. To post in one thread instead, add ?thread_id= and the thread’s ID to the end of the link.', CHAT_NOTES.at(-1)],
+  notes: CARD_NOTES('Fluxer'),
 
   check(config) {
     const at = fluxerLink(config.link);
@@ -308,7 +324,7 @@ export const fluxer = {
       if (!r.left) trying?.([{ key: r.key, sig: r.sig }]);
       const nonce = createHash('sha256').update(`vestigo ${config.link} ${r.key}`).digest('hex').slice(0, 32);
       try {
-        const said = fluxerSaid(await fluxerSay((body) => fluxerAsk(config, fetch, { body }), { cards: [finishedCard(r.game)], text: words(r.game, [], plainText), title: r.game.title, more: { nonce } }));
+        const said = fluxerSaid(await sayInChannel((body) => fluxerAsk(config, fetch, { body }), cardFor(r, { nonce }), fluxerProblem));
         if (!said) throw new ReportError('Fluxer gave an answer Vestigo does not know', { unsure: true });
       } catch (err) {
         if (!err.unsure && !err.page && !r.left) trying?.([{ key: r.key, sig: '{"no":1}' }]);

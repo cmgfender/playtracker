@@ -10,7 +10,8 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
     guard = installFetchGuard();
     const inner = globalThis.fetch;
     globalThis.fetch = async (url, o) => {
-      if (String(url).startsWith('http://fluxer.test')) { sent.push({ url: String(url), body: JSON.parse(o.body) }); return Response.json(answer === 200 ? { id: '1' } : { code: 'UNKNOWN_WEBHOOK' }, { status: answer }); }
+      if (/^https?:\/\/(fluxer\.test|discord\.com)\//.test(url) && !o.body) return Response.json({ id: '1', avatar: null });
+      if (/^https?:\/\/(fluxer\.test|discord\.com)\//.test(url)) { sent.push({ url: String(url), body: JSON.parse(o.body) }); return Response.json(answer === 200 ? { id: '1' } : { code: 'UNKNOWN_WEBHOOK' }, { status: answer }); }
       if (!String(url).startsWith('http://gotify.test')) return inner(url, o);
       sent.push({ url: String(url), token: o.headers['X-Gotify-Key'], body: JSON.parse(o.body) });
       return new Response('{}', { status: answer });
@@ -92,6 +93,30 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
     } finally { await h.close(); }
   });
 
+  test('Discord: its own choice, also for a link saved as a plain webhook before it had one', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h; const link = 'https://discord.com/api/webhooks/1234567890123456789/abc_DEF-ghi';
+    try {
+      answer = 200;
+      await S.ok('/settings', { method: 'PUT', body: { webhook_kind: 'webhook', webhook_url: link } });
+      await page.goto(`${S.origin}/settings#notifications`);
+      await waitView(page);
+      assert.deepEqual([await page.locator('#nt-kind').inputValue(), await page.locator('#nt-url').inputValue()], ['discord', 'https://discord.com/••••••']);
+      if (process.env.SHOTS) await page.locator('#notifications').screenshot({ path: `${process.env.SHOTS}/discord.png` });
+      await page.locator('#nt-save').click();
+      await toast(page, 'Test message sent through Discord');
+      assert.deepEqual([sent.at(-1).url, sent.at(-1).body.embeds[0].title], [`${link}?wait=true`, 'Notifications work']);
+      await page.locator('#nt-url').fill('https://discord.com/channels/1/2');
+      await page.locator('#nt-save').click();
+      await page.locator('#notifications').getByText('Paste the whole webhook URL from Discord').waitFor();
+      // (an address sent alone, as other programs do, is a plain webhook's)
+      const s = await S.ok('/settings', { method: 'PUT', body: { webhook_url: 'https://hooks.example.test/y' } });
+      assert.deepEqual([s.webhook_kind, s.webhook_ready], ['webhook', true]);
+      await S.ok('/settings', { method: 'PUT', body: { webhook_kind: 'webhook', webhook_url: '' } });
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
   test('a webhook address still saves as it is typed; on a phone every form fits', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
@@ -104,7 +129,7 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
       await saved;
       const s = await S.ok('/settings');
       assert.deepEqual([s.webhook_kind, s.webhook_url, s.webhook_ready], ['webhook', 'https://hooks.example.test/••••••', true], 'the private part is not sent back');
-      for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'fluxer', 'webhook']) {
+      for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'discord', 'fluxer', 'webhook']) {
         await page.locator('#nt-kind').selectOption(kind);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), kind);
         if (kind === 'telegram' && process.env.SHOT) await page.locator('#notifications').screenshot({ path: process.env.SHOT });

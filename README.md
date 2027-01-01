@@ -177,7 +177,7 @@ Insights is what the data shows, the Trophy case is what you have reached, and L
   - Triggers for a game that starts or ends, a trophy, a finished game and a release, and ready-made automations for lights, a trophy flash and "that's enough for today".
   - Start, pause and stop the play timer, log play and change a status, from an automation or by voice. Off until you allow changes.
   - A console no service reports, such as a Nintendo 64 on a smart plug: Home Assistant sees it on, and Vestigo asks which game it was. It adds no hours until you answer, and none that an account already counts.
-- **Notifications:** messages through ntfy, Gotify, Telegram, [Apprise](https://github.com/caronc/apprise-api) (and the many services it sends to) or a webhook (Discord and Slack formatted). [Fluxer](https://fluxer.com), on its own site or your own server, gets cards with the game's cover. Each is sent once and has its own switch: a milestone reached, a game at 100% (or its platinum), a PlayStation sign-in that ends within a week, and a weekly summary with last week's hours, top games, new games and achievements.
+- **Notifications:** messages through ntfy, Gotify, Telegram, [Apprise](https://github.com/caronc/apprise-api) (and the many services it sends to) or a webhook (Slack formatted). Discord and [Fluxer](https://fluxer.com), on its own site or your own server, get cards with the game's cover. Each is sent once and has its own switch: a milestone reached, a game at 100% (or its platinum), a PlayStation sign-in that ends within a week, and a weekly summary with last week's hours, top games, new games and achievements.
 - **Report to other apps:** pass on what you play to more than 20 services, from Notion to Mastodon ([the list](#report-to-other-apps)).
 - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke. A second link shows when the games on your Steam and Vestigo wishlists come out.
 - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date.
@@ -675,7 +675,7 @@ Game art, On this day, Northern lights, Currents, Year in bloom, Year in lines, 
 
 ### 15. Get a message when something happens
 
-1. Go to **Settings › Notifications** and choose where: Discord or Slack, Fluxer, ntfy, Gotify, Telegram or Apprise.
+1. Go to **Settings › Notifications** and choose where: Discord, Fluxer, Slack, ntfy, Gotify, Telegram or Apprise.
 2. Fill in its address. The form says where to find it.
 3. Turn on what you want: milestones, games at 100%, a sign-in about to end, a weekly summary, or errors only.
 4. Choose **Send last week's now** to see that it arrives.
@@ -1142,7 +1142,7 @@ Vestigo can pass on what you play, from the server or the iPhone. Everything her
 - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
 - **A habit:** [Beaver Habits](https://github.com/daya0576/beaverhabits) ticks a habit of yours on each day you played.
 - **A time tracker:** [solidtime](https://www.solidtime.io) gets your play sessions from the last 30 days as time entries, with their real start and end.
-- **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Fluxer](https://fluxer.com) (also your own server, as a card with the cover, hours, rating and platform), [Slack](https://slack.com) or [Matrix](https://matrix.org), or on your own blog through [Micropub](https://micropub.net) (WordPress has [a plugin](https://wordpress.org/plugins/micropub/)), never for anything from before you turned it on.
+- **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Slack](https://slack.com) or [Matrix](https://matrix.org), as a card with the cover, hours, rating and platform in [Discord](https://discord.com) or [Fluxer](https://fluxer.com) (also your own server), or on your own blog through [Micropub](https://micropub.net) (WordPress has [a plugin](https://wordpress.org/plugins/micropub/)), never for anything from before you turned it on.
 - **Yamtrack:** import a [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) CSV export (its games join your library with their time, status, score, notes and IGDB entry), download your games as a CSV Yamtrack imports, or let Vestigo **send them to your Yamtrack server after every sync** (Settings › Yamtrack). Yamtrack has no API to write to, so the send signs in with your Yamtrack username and password and uses its own CSV import in merge mode: time only goes up, nothing you set in Yamtrack is replaced, and only games that changed are sent again.
 
 ## Works with Floppy

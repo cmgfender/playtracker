@@ -1,10 +1,10 @@
-// What Fluxer shows instead of plain text: a card with the game's cover, its numbers and a colour. The facts
+// What Discord and Fluxer show instead of plain text: a card with the game's cover, its numbers and a colour. The facts
 // are the ones the plain message has (webhook.js, digest.js, ../reporting/social.js); a hidden game is
 // never among them.
 //
-//  - Fluxer fetches a cover itself, and posts the card without it when it can't. So only a public https
+//  - They fetch a cover themselves, and show the card without it when they can't. So only a public https
 //    picture is named, never one kept by this server.
-//  - Limits are Fluxer's own: 256 characters in a title or a field's name, 1,024 in a field, 4,096 in the
+//  - The limits are the same in both: 256 characters in a title or a field's name, 1,024 in a field, 4,096 in the
 //    text, 6,000 in all, ten cards in a message.
 import { fmtMinutes } from '../util.js';
 import { BRAND } from '../brand.js';

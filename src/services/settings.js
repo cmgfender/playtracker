@@ -1,5 +1,6 @@
 import { BRAND } from '../brand.js';
-import { destination, shownAddress } from './webhook.js';
+import { destination, kindOfWebhook, shownAddress } from './webhook.js';
+import { discordLink } from './discord.js';
 import { fluxerLink } from './fluxer.js';
 import { INFO_KINDS } from './show.js';
 
@@ -24,7 +25,7 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_kind: 'webhook',    // 'webhook' (Discord, Fluxer, Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise' | 'fluxer'
+  webhook_kind: 'webhook',    // 'webhook' (Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise' | 'discord' | 'fluxer'
   webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server, Apprise's /notify/ address with its key
   webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token, Apprise login (optional, name:password); never sent to the browser
   webhook_chat: '',           // Telegram chat id, Apprise tag (optional)
@@ -93,7 +94,7 @@ const ENUMS = {
   start_page: ['home', 'library', 'sessions', 'stats'],
   default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating', 'reviews'],
   stats_estimates: ['include', 'exclude'],
-  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise', 'fluxer'],
+  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise', 'discord', 'fluxer'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
   library_check: ['always', 'weekly'],
@@ -115,6 +116,8 @@ export class Settings {
         try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; }
       }
       if (out.dashboard_layout === OLD_DEFAULT_LAYOUT) out.dashboard_layout = DEFAULT_SETTINGS.dashboard_layout;
+      // (one saved as a plain webhook, before each had its own choice)
+      if (out.webhook_kind === 'webhook' && out.webhook_url) out.webhook_kind = kindOfWebhook(out.webhook_url);
       this.cache = out;
     }
     return { ...this.cache };
@@ -240,6 +243,7 @@ export function validateSettings(patch) {
   else if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
   if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
   if (out.webhook_kind === 'apprise' && out.webhook_url && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be Apprise’s address with /notify/ and your key, like http://apprise.local:8000/notify/my-key');
+  if (out.webhook_kind === 'discord' && out.webhook_url && !discordLink(out.webhook_url)) errors.push('webhook_url must be a Discord channel’s webhook URL, like https://discord.com/api/webhooks/…');
   if (out.webhook_kind === 'fluxer' && out.webhook_url && !fluxerLink(out.webhook_url)) errors.push('webhook_url must be a Fluxer channel’s webhook URL, with /webhooks/, a number and a long code in it');
   if (out.webhook_kind === 'apprise') { if (out.webhook_chat && !/^[\w\-, ]{1,100}$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be an Apprise tag, like phone'); }
   else if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');

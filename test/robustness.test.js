@@ -322,14 +322,36 @@ describe('webhook: a message too long for Discord', () => {
     const real = globalThis.fetch;
     globalThis.fetch = async (url, opts) => { sent.push([url, JSON.parse(opts.body)]); return { ok: true, status: 204 }; };
     try {
-      await sendSummary('https://discord.com/api/webhooks/1/abc', { minutes: 1 }, long);
+      await sendSummary('https://discord.com/api/webhooks/1/abc?thread_id=1111111111111111111', { minutes: 1 }, long);
       await sendSummary('https://hooks.slack.com/services/T/B/x', { minutes: 1 }, long);
       await sendSummary('https://example.invalid/hook', { minutes: 1 }, long);
     } finally { globalThis.fetch = real; }
     const [discord, slack, plain] = sent.map(([, body]) => body);
     assert.ok(discord.content.length <= 1900 && discord.content.endsWith('…'), 'cut and marked');
+    assert.equal(sent[0][0], 'https://discord.com/api/webhooks/1/abc?wait=true&thread_id=1111111111111111111');
     assert.equal(slack.text, long);
     assert.equal(plain.text, long);
+  });
+
+  test('Discord gets cards, in a forum too, and keeps a picture you gave its webhook', async () => {
+    const real = globalThis.fetch; const sent = []; let answers = []; let avatar = null;
+    globalThis.fetch = async (url, opts) => {
+      if (!opts.body) return Response.json({ id: '1', avatar });
+      sent.push(JSON.parse(opts.body)); return answers.shift() || Response.json({ id: '1' });
+    };
+    const no = (code, status) => Response.json({ code }, { status });
+    try {
+      const at = 'https://ptb.discord.com/api/v10/webhooks/123456789012345678/SECRET-token_1';
+      await sendTest(at);
+      assert.deepEqual([sent[0].embeds[0].title, sent[0].username, sent[0].content], ['Notifications work', 'Vestigo', '']);
+      assert.match(sent[0].avatar_url, /^https:.*icon-512/);
+      avatar = 'abc'; await sendTest(at.replace('token_1', 'token_2')); assert.equal(sent.at(-1).avatar_url, undefined);
+      answers = [no(220001, 400)]; await sendTest(at); assert.ok(sent.at(-1).thread_name && sent.at(-1).embeds);
+      answers = [no(50035, 400)]; await sendTest(at); assert.match(sent.at(-1).content, /Test message/); assert.equal(sent.at(-1).embeds, undefined);
+      for (const [answer, says] of [[no(10015, 404), /no longer knows/], [no(50027, 401), /no longer knows/], [no(0, 429), /slow down/], [new Response('<html>', { status: 502 }), /answered 502/]]) {
+        answers = [answer]; await assert.rejects(sendTest(at), (e) => says.test(e.message) && !e.message.includes('SECRET'));
+      }
+    } finally { globalThis.fetch = real; }
   });
 
   test('Fluxer gets a card on any server, a titled post in a forum, and says what is wrong', async () => {

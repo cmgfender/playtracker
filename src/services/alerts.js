@@ -8,7 +8,7 @@ import { finishes } from './achoverview.js';
 import { milestones } from './milestones.js';
 import { dataVersion, dayKey } from './stats.js';
 import { destination, sendAlerts } from './webhook.js';
-import { coversFrom } from './fluxercards.js';
+import { coversFrom } from './chatcards.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
