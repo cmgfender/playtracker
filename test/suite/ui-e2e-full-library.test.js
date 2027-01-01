@@ -150,8 +150,8 @@ scenario('review separates optional dates and filters by the account shown', {pa
   assert.equal(await p.locator('.lr-item').count(),2);
   assert.equal(await p.locator('[data-state=open] span').innerText(),'2');
   assert.match(await group.innerText(), /Hours 2/);
-  await query.fill('Hades');
-  assert.equal(await p.locator('[data-state=details] span').innerText(),'4');
+  await query.fill('Há-des');
+  assert.equal(await p.locator('[data-state=details] span').innerText(),'4','accents and marks do not matter');
   await p.locator('[data-state=details]').click();
   await p.locator('[data-group=Dates]').click();
   assert.equal(await p.locator('.lr-item').count(),3);
