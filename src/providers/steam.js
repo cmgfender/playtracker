@@ -9,6 +9,12 @@ const PERSONA = ['Offline', 'Online', 'Busy', 'Away', 'Snooze', 'Looking to trad
 const API = 'https://api.steampowered.com';
 const STORE = 'https://store.steampowered.com/api';
 
+function playedAt(seconds) {
+  if (typeof seconds !== 'number' && !(typeof seconds === 'string' && /^\d+$/.test(seconds))) return null;
+  const value=Number(seconds);
+  return Number.isSafeInteger(value) && value > 31_536_000 && value < 10_000_000_000 ? value*1000 : null;
+}
+
 function parseReleaseDate(s) {
   if (!s) return null;
   const t = Date.parse(String(s).replace(/(\d+)(st|nd|rd|th)/, '$1'));
@@ -209,16 +215,16 @@ export const steam = {
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
       playtimeMin: minutesValue(g.playtime_forever),
-      recentMin: Number(g.playtime_2weeks) || 0,
+      recentMin: minutesValue(g.playtime_2weeks) || 0,
       recentWindowDays: 14,
       // games last played before Steam kept the date report 1 Jan 1970 + a day: no date
-      lastPlayedAt: g.rtime_last_played > 31_536_000 ? g.rtime_last_played * 1000 : null,
+      lastPlayedAt: playedAt(g.rtime_last_played),
       iconUrl: g.img_icon_url ? `https://media.steampowered.com/steamcommunity/public/images/apps/${g.appid}/${g.img_icon_url}.jpg` : null,
       // newer apps keep their art under hashed paths (resolved once via resolveCovers)
       coverUrl: account.state.covers?.[g.appid] || `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/library_600x900.jpg`,
       devices: {
-        windows: g.playtime_windows_forever || 0, mac: g.playtime_mac_forever || 0, linux: g.playtime_linux_forever || 0,
-        deck: g.playtime_deck_forever || 0, offline: g.playtime_disconnected || 0,
+        windows: minutesValue(g.playtime_windows_forever) || 0, mac: minutesValue(g.playtime_mac_forever) || 0, linux: minutesValue(g.playtime_linux_forever) || 0,
+        deck: minutesValue(g.playtime_deck_forever) || 0, offline: minutesValue(g.playtime_disconnected) || 0,
       },
       meta: {
         header: `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg`,

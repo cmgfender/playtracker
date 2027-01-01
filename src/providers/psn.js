@@ -1,6 +1,7 @@
 import { ProviderError, httpError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { minutesValue } from '../util.js';
 import { otherPlayer } from './serveruser.js';
 
 // Same public client used by the PlayStation App (and the psn-api project).
@@ -14,10 +15,12 @@ const DAY = 86_400_000;
 
 /** Parse ISO-8601 durations like "PT228H56M33S" / "P1DT2H" into whole minutes. */
 export function parseDuration(iso, fallback = 0) {
-  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(String(iso || ''));
+  if (typeof iso !== 'string' || iso.endsWith('T')) return fallback;
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(iso);
   if (!m || !m.slice(1).some(Boolean)) return fallback;
   const [, d = 0, h = 0, min = 0, s = 0] = m;
-  return Math.floor(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
+  const value = minutesValue(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
+  return Number.isFinite(value) ? value : fallback;
 }
 
 /** A PS5 game's key art and logo from its concept's images, for the Apple TV's backdrops: { hero?, logo? }. */

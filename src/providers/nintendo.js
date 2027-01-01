@@ -160,14 +160,26 @@ export function parsePlayHistory(data, now = Date.now()) {
   // and the minutes of each of those days (a gap's lump is placed on them: sync.js step G)
   const perDay = new Map();
   let listedFrom = null;
+  // A daily total may be repeated by overlapping reports. Keep the highest
+  // reading on that console, but count another console separately.
+  const daily = new Map();
   for (const day of list(data?.recentPlayHistories)) {
     const on = time(day?.playedDate);
     const bare = /^\d{4}-\d{2}-\d{2}/.test(String(day?.playedDate || '')) ? String(day.playedDate).slice(0, 10) : null;
+    if (day?.playedDate && (!bare || !on || !Number.isFinite(Date.parse(bare)) || new Date(bare).toISOString().slice(0,10)!==bare)) continue;
     if (bare && (!listedFrom || bare < listedFrom)) listedFrom = bare;
     for (const t of list(day?.dailyPlayHistories)) {
       const id = key(t);
       if (!id) continue;
-      const min = Number(t.totalPlayedMinutes) || 0;
+      const value = minutesValue(t.totalPlayedMinutes);
+      if (!(value > 0)) continue;
+      let min = value;
+      if (bare) {
+        const row = JSON.stringify([bare,id,t.platform || t.deviceType || '']);
+        min -= daily.get(row) || 0;
+        if (min <= 0) continue;
+        daily.set(row,value);
+      }
       recent.set(id, (recent.get(id) || 0) + min);
       if (on != null && min > 0) days.set(id, [...(days.get(id) || []), on]);
       if (bare && min > 0) perDay.set(id, [...(perDay.get(id) || []), { day: bare, minutes: min }]);

@@ -119,14 +119,16 @@ export function batchMinutes(reply, ids, xuid = null) {
   const found = new Map();
   const echoed = new Set();
   let arranged = false;
-  const walk = (o, d = 0) => {
+  const walk = (o, d = 0, groupTitle = null) => {
     if (!o || typeof o !== 'object' || d > 10) return;
-    if (Array.isArray(o)) { for (const v of o) walk(v, d + 1); return; }
+    if (Array.isArray(o)) { for (const v of o) walk(v, d + 1, groupTitle); return; }
     if (otherPlayer(o, xuid)) return;
     // the stats service arranged its answer by our player: it understood the request, and a
     // title absent from the stats has no playtime stat (many Xbox 360 and PC titles)
     if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
-    const id = o.titleid ?? o.titleId ?? o.TitleId;
+    const ownTitle = o.titleid ?? o.titleId ?? o.TitleId;
+    if (groupTitle != null && ownTitle != null && String(ownTitle) !== String(groupTitle)) return;
+    const id = ownTitle ?? groupTitle;
     const name = String(o.name ?? o.Name ?? '').toLowerCase();
     // the Hero group of a title the service returns no stat for comes back echoed, with an empty
     // stat list (live, Dec 18 2026: ten titles as ten empty groups and no stat list at all). The
@@ -140,7 +142,9 @@ export function batchMinutes(reply, ids, xuid = null) {
       if (value != null) found.set(key, found.has(key) && found.get(key) !== value ? NaN : value);
       return;
     }
-    for (const v of Object.values(o)) walk(v, d + 1);
+    // Only a named Hero group can lend its title to a nested stat.
+    const parent = name === 'hero' ? id : groupTitle;
+    for (const v of Object.values(o)) walk(v, d + 1, parent);
   };
   walk(reply);
   // Resolve just the affected titles with the single-game endpoint.
