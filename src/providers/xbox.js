@@ -351,11 +351,27 @@ function xboxArt(images) {
   return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
 }
 
-/** Find the signed-in player's xuid in a titleHistory / presence reply. */
-function xuidOf(d) {
-  const b = unwrap(d);
-  const x = b?.xuid ?? (Array.isArray(b) ? b[0]?.xuid : b?.people?.[0]?.xuid);
-  return x != null ? String(x) : null;
+// A title list has one owner. Presence can list several people, but only
+// one row may match the saved owner. Never prefer one spelling over another.
+function profileId(row) {
+  const ids = [row?.xuid, row?.Xuid, row?.XUID].filter(v => v != null);
+  if (!ids.length) return null;
+  if (ids.some(v => (typeof v !== 'string' && !Number.isSafeInteger(v)) ||
+    !/^[1-9]\d*$/.test(String(v)) || String(v) !== String(ids[0]))) {
+    throw new ProviderError('Xbox did not identify one player.');
+  }
+  return String(ids[0]);
+}
+
+function xboxProfile(data, expected = null) {
+  const top = profileId(data);
+  const people = Array.isArray(data) ? data : data?.people ?? [data];
+  if (!Array.isArray(people)) throw new ProviderError('Xbox did not identify one player.');
+  const matches = expected == null ? people : people.filter(p => profileId(p) === String(expected));
+  if (matches.length !== 1 || !matches[0]) throw new ProviderError('Xbox did not identify one player.');
+  const id = profileId(matches[0]);
+  if (top && id && top !== id) throw new ProviderError('Xbox did not identify one player.');
+  return { person: matches[0], id: id ?? top };
 }
 
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
@@ -449,11 +465,9 @@ export const xbox = {
 
   async owner(account, http) {
     const raw = await http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: envelopeCode });
-    const data = unwrap(raw);
-    const people = Array.isArray(data) ? data : data?.people || [data];
-    const id = Array.isArray(people) && people.length === 1 && people[0]?.xuid;
-    if (!id || !/^[1-9]\d*$/.test(String(id)) || (typeof id !== 'string' && !Number.isSafeInteger(id))) throw new ProviderError('Xbox did not identify one player.');
-    return String(id);
+    const { id } = xboxProfile(unwrap(raw));
+    if (!id) throw new ProviderError('Xbox did not identify one player.');
+    return id;
   },
 
   async fetchLibrary(account, ctx) {
@@ -470,7 +484,8 @@ export const xbox = {
     const verify = account.state.verify_xuid;
     // (and with several accounts here, a new one must not be one of the others under another key)
     const ask = verify || (!account.state.xuid && ctx.several?.());
-    let player = xuidOf(hist);
+    const history = unwrap(hist);
+    let player = history?.people != null ? xboxProfile(history).id : profileId(history);
     if (!player && ask) {
       try { player = await this.owner(account, ctx.http); } catch (err) {
         // (one that was read before goes on without: its games are here already)
@@ -1069,12 +1084,13 @@ export const xbox = {
     if (account.state.verify_xuid) return null;
     if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 1) < 3) return null; // leave room for syncs
     const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: laterCode });
-    const data = unwrap(raw);
-    const people = Array.isArray(data) ? data : data?.people || [data];
-    const me = account.state.xuid
-      ? people.find(p => String(p?.xuid) === String(account.state.xuid))
-      : people.length === 1 ? people[0] : null;
-    if (!me) return { playing: [], unverified: true, unavailable: 'Xbox could not confirm your profile.', shape: outline(raw) };
+    let profile;
+    try { profile = xboxProfile(unwrap(raw), account.state.xuid); }
+    catch (err) {
+      if (!(err instanceof ProviderError)) throw err;
+      return { playing: [], unverified: true, unavailable: 'Xbox could not confirm your profile.', shape: outline(raw) };
+    }
+    const { person: me, id: player } = profile;
     const playing = [];
     const seen = []; // everything reported, for diagnostics (which titles were skipped and why)
     for (const d of me?.devices || []) {
@@ -1091,7 +1107,7 @@ export const xbox = {
       }
     }
     // no devices at all: keep the reply's outline so diagnostics show what came back
-    return { playing, seen, online: me?.state || null, ...(me?.devices ? {} : { shape: outline(raw) }), ...(xuidOf(raw) && !account.state.xuid ? { state: { xuid: xuidOf(raw) } } : {}) };
+    return { playing, seen, online: me?.state || null, ...(me?.devices ? {} : { shape: outline(raw) }), ...(player && !account.state.xuid ? { state: { xuid: player } } : {}) };
   },
 
   async enrich(account, entries, ctx) {

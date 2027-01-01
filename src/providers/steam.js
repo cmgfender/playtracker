@@ -172,7 +172,12 @@ export const steam = {
 
   async summary(account, ctx, steamid) {
     const data = await ctx.http(`${API}/ISteamUser/GetPlayerSummaries/v2/?key=${encodeURIComponent(account.config.api_key)}&steamids=${steamid}`);
-    return data?.response?.players?.[0] || null;
+    const players = data?.response?.players;
+    if (!Array.isArray(players)) return null;
+    // A single legacy summary can omit its ID. Never guess among players.
+    if (players.length === 1 && players[0]?.steamid == null) return players[0] || null;
+    const matching = players.filter(p => p?.steamid != null && String(p.steamid) === String(steamid));
+    return matching.length === 1 ? matching[0] : null;
   },
 
   async fetchLibrary(account, ctx) {

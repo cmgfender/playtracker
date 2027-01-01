@@ -194,6 +194,7 @@ export function parsePlayHistory(data, now = Date.now()) {
   const out = new Map();
   // minutes of each title's row per console: one console's row twice is the same play, never more of it
   const rows = new Map();
+  const missing = new Map();
   for (const t of list(data?.playHistories)) {
     const id = key(t);
     if (!id || hidden.has(id)) continue;
@@ -206,21 +207,24 @@ export function parsePlayHistory(data, now = Date.now()) {
     const it = out.get(id);
     const row = `${id}|${device ?? ''}`;
     const before = rows.get(row);
-    rows.set(row, Math.max(before ?? 0, minutes));
+    // One readable duplicate is enough for that console, including a real zero.
+    if (complete) {
+      missing.delete(row);
+      rows.set(row, Math.max(before ?? 0, minutes));
+    } else if (before == null) missing.set(row, id);
     if (!it) {
-      out.set(id, { extId: id, title: t.titleName || id, playtimeMin: minutes, ...(!complete ? { incompletePlaytime: true } : {}), recentMin: recent.get(id) || 0, firstPlayedAt: first, lastPlayedAt: last,
+      out.set(id, { extId: id, title: t.titleName || id, playtimeMin: minutes, recentMin: recent.get(id) || 0, firstPlayedAt: first, lastPlayedAt: last,
         iconUrl: t.imageUrl || null, coverUrl: t.imageUrl || null, meta: { device, played_days: days } });
       continue;
     }
-    // A game may have rows for both Switch generations. A subtotal is
-    // useful for the first import but cannot establish a counter reset.
-    if (!complete) it.incompletePlaytime = true;
     it.playtimeMin += before == null ? minutes : Math.max(0, minutes - before);
     if (first && (!it.firstPlayedAt || first < it.firstPlayedAt)) it.firstPlayedAt = first;
     if (last && (!it.lastPlayedAt || last > it.lastPlayedAt)) it.lastPlayedAt = last;
     if (device && !String(it.meta.device || '').split('+').includes(device)) it.meta.device = it.meta.device ? `${it.meta.device}+${device}` : device;
     if (days != null && before == null) it.meta.played_days = (it.meta.played_days || 0) + days;
   }
+  // Keep a subtotal on first import, but don't treat it as a complete counter.
+  for (const id of missing.values()) out.get(id).incompletePlaytime = true;
   // Recent minutes come with their days: the window reaches back to the first of them (not a fixed
   // 7 days before now, which put play from before the last played time after it). A playedDate is a
   // bare date in the player's own time zone, so a day may begin as early as 14 hours before its UTC

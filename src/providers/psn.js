@@ -562,6 +562,10 @@ export const psn = {
       try {
         const data = await ctx.http(`${M}/userProfile/v1/internal/users/${id}/basicPresences?type=primary`, { headers: { Authorization: `Bearer ${tok.access_token}` } }, { retries: 0 });
         const p = data?.basicPresence || {};
+        const expected = account.state.account_id || playerIn(tok.access_token);
+        if (expected && [data?.accountId, p.accountId].some(id => id != null && String(id) !== String(expected))) {
+          return { playing: [], unverified: true, unavailable: 'PlayStation could not confirm your profile.' };
+        }
         const playing = (p.gameTitleInfoList || []).map((g) => ({ extId: g.npTitleId, title: g.titleName, device: g.launchPlatform || g.format || null }));
         const status = p.primaryPlatformInfo?.onlineStatus || p.availability;
         const online = !status ? null : /^online$|^availabletoplay$/i.test(status) ? 'Online' : /offline|unavailable/i.test(status) ? 'Offline' : String(status);

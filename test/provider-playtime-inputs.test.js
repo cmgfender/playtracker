@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parsePlayHistory } from '../src/providers/nintendo.js';
 import { parseDuration, psn } from '../src/providers/psn.js';
 import { steam } from '../src/providers/steam.js';
-import { batchMinutes, findMinutesPlayed } from '../src/providers/xbox.js';
+import { xbox, batchMinutes, findMinutesPlayed } from '../src/providers/xbox.js';
 import { listedDays } from '../src/services/sync/late-days.js';
 
 test('Nintendo daily rows may repeat, but both console generations count',()=>{
@@ -85,4 +85,69 @@ test('a differently cased player group cannot donate Xbox minutes to a household
     assert.throws(()=>findMinutesPlayed(envelope,'11','17'),/different player or game/);
   }
   assert.equal(batchMinutes({arrangeByField:'Xuid',arrangeByFieldId:'11',groups:[row]},['17'],'11').get('17'),65);
+});
+
+test('Steam presence and profile use the requested player even if another player comes first',async()=>{
+  const account={config:{api_key:'fixture'},state:{steamid64:'101'}};
+  const person=(steamid,gameid)=>({steamid,gameid,communityvisibilitystate:3});
+  const ctx=(...players)=>({http:async()=>({response:{players}})});
+  const me=person('101','9'), other=person('202','10');
+  for(const players of [[other,me],[me,other]]) {
+    assert.equal((await steam.presence(account,ctx(...players))).playing[0].extId,'9');
+  }
+  for(const players of [[other],[me,person('101','11')],[person(undefined,'1'),other]]) {
+    assert.equal(await steam.presence(account,ctx(...players)),null);
+    assert.equal(await steam.summary(account,ctx(...players),'101'),null);
+  }
+  assert.equal((await steam.presence(account,ctx(person(undefined,'2')))).playing[0].extId,'2');
+});
+
+test('Xbox title history refuses a conflicting or ambiguous owner before reading games',async()=>{
+  const account={config:{api_key:'fixture'},state:{xuid:'11'}};
+  for(const ids of [{Xuid:'22'},{XUID:'22'},{xuid:'11',XUID:'22'},{people:[{xuid:'11'},{xuid:'22'}]},
+    {xuid:'11',people:[{XUID:'22'}]}]) {
+    let calls=0;
+    const ctx={http:async()=>{calls++;return {content:{...ids,titles:[]},code:200};},remainingBudget:()=>0};
+    await assert.rejects(()=>xbox.fetchLibrary(account,ctx),/different Xbox profile|identify one player/);
+    assert.equal(calls,1);
+  }
+});
+
+test('Xbox selects a single confirmed household member and refuses contradictory presence',async()=>{
+  const account={config:{api_key:'fixture'},state:{xuid:'11'}};
+  const person=(who,id)=>({...who,devices:[{type:'XboxOne',titles:[{id,name:'Example',placement:'Full'}]}]});
+  const ctx=(...people)=>({http:async()=>({people}),remainingBudget:()=>10});
+  const me=person({XUID:'11'},'19'), other=person({xuid:'22'},'20');
+  const poll=(...people)=>xbox.presence(account,ctx(...people));
+  assert.deepEqual((await poll(other,me)).playing.map(it=>it.extId),['19']);
+  assert.equal(await xbox.owner(account,ctx(me).http),'11');
+  const conflict=person({xuid:'11',Xuid:'22'},'21');
+  for(const people of [[conflict],[person({xuid:'11'},'1'),me],[other]]) {
+    assert.equal((await poll(...people)).unverified,true);
+  }
+  await assert.rejects(()=>xbox.owner(account,ctx(conflict).http),/identify one player/);
+});
+
+test('PlayStation ignores presence explicitly belonging to another account',async()=>{
+  const account={state:{access_token:'fixture',access_expires_at:Date.now()+600000,account_id:'11'}};
+  const basicPresence={gameTitleInfoList:[{npTitleId:'A',titleName:'Game'}]};
+  const poll=data=>psn.presence(account,{http:async()=>data});
+  for(const data of [{accountId:'22',basicPresence},{basicPresence:{...basicPresence,accountId:'22'}}]) {
+    assert.equal((await poll(data)).unverified,true);
+  }
+  assert.equal((await poll({accountId:'11',basicPresence})).playing[0].extId,'A');
+  assert.equal((await poll({basicPresence})).playing[0].extId,'A');
+});
+
+test('a complete Nintendo row repairs a repeated incomplete row only on its own console',()=>{
+  const item=(platform,totalPlayedMinutes)=>({titleId:'A',platform,totalPlayedMinutes});
+  const one=item('HAC',40), two=item('BEE',30), missing=item('HAC',null);
+  for(const playHistories of [[one,missing,two],[missing,one,two],[two,missing,one]]) {
+    const [it]=parsePlayHistory({playHistories});
+    assert.equal(it.playtimeMin,70);
+    assert.ok(!it.incompletePlaytime);
+  }
+  const [partial]=parsePlayHistory({playHistories:[two,missing]});
+  assert.equal(partial.incompletePlaytime,true);
+  assert.equal(partial.playtimeMin,30);
 });
