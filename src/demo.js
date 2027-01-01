@@ -75,10 +75,12 @@ export function seedDemo(db, { days = 120, now = Date.now() } = {}) {
     accounts[p] = Number(db.prepare('INSERT INTO accounts(platform, name, enabled, created_at) VALUES (?, ?, 0, ?)').run(p, name, now - days * DAY).lastInsertRowid);
   }
   const totals = Object.fromEntries(Object.entries(LIB).map(([p, list]) => [p, list.map((g) => g[2])]));
-  const start = new Date(now - days * DAY); start.setHours(4, 0, 0, 0);
+  // Daily syncs are scheduled for local four o'clock. Consecutive days
+  // can be 23 or 25 hours apart, including on a first visit in January.
+  const today = new Date(now);
   const firstPlayed = {};
   for (let d = 0; d <= days; d++) {
-    const t = start.getTime() + d * DAY;
+    const t = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + d, 4).getTime();
     if (t > now) break;
     const weekend = [0, 6].includes(new Date(t).getDay());
     for (const [p, list] of Object.entries(LIB)) {
