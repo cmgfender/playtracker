@@ -177,7 +177,10 @@ function diff(db, before, after, maxIds, scope, trustNew = false) {
       if (derived(t, row)) continue;
       const now = A?.get(k);
       if (!now || derived(t, now)) b.push(row);
-      else if (!sameRow(row, now, cols, t)) { b.push(row); a.push(now); }
+      // A quick rerating can leave rated_at unchanged. Keep that timestamp
+      // as evidence of the score we saw even if both edits shared a tick.
+      else if (!sameRow(row, now, cols, t) || (t.name === 'rating_dates' &&
+        before.rows.games.get(k)?.rating !== after.rows.games.get(k)?.rating)) { b.push(row); a.push(now); }
     }
     for (const [k, row] of A || []) {
       // A real session restored over an estimate with the same ID is a
@@ -419,6 +422,30 @@ export function undoChange(db, id, { settings = null } = {}) {
       if (t.by === 'games' && t.name !== 'games' && otherGame(row.game_id)) return false;
       return true;
     };
+    // A rating lives in two tables. Compare both halves before restoring, updating or
+    // removing any dates. Different scores can share a clock tick, and someone can
+    // change their mind and return to the very same score on another day.
+    const keepRating = new Set();
+    const dates = maps.get('rating_dates');
+    const games = maps.get('games');
+    if (games) {
+      const read = db.prepare('SELECT rating, rated_at FROM games LEFT JOIN rating_dates ON games.id = rating_dates.game_id WHERE games.id = ?');
+      for (const [key, made] of games.a) {
+        const was = games.b.get(key);
+        if (!was || was.rating === made.rating) continue;
+        const live = read.get(made.id);
+        if (!live) continue;
+        // Older journals omitted a date that was unchanged. A rating
+        // recorded after that journal was saved still belongs to the user.
+        const sameDate = dates?.a.has(key) || dates?.b.has(key)
+          ? live.rated_at === (dates.a.get(key)?.rated_at ?? null)
+          : live.rated_at == null || live.rated_at <= c.at;
+        if (live.rating === made.rating && sameDate) continue;
+        keepRating.add(made.id);
+        dates?.a.delete(key);
+        dates?.b.delete(key);
+      }
+    }
     const touchedGames = new Set(gameIds);
     // A transfer creates a playthrough and debits a different copy. Reversing
     // either half alone duplicates or loses minutes. Check the whole journal
@@ -511,6 +538,7 @@ export function undoChange(db, id, { settings = null } = {}) {
         const sets = []; const args = [];
         for (const col of cols) {
           if (t.pk.includes(col) || sameCol(t, col, was[col], made[col])) continue;
+          if (t.name === 'games' && (col === 'rating' || col === 'updated_at') && keepRating.has(now.id)) { kept++; continue; }
           if (t.name === 'entries' && col === 'hist') {
             // what you set in hist goes back part by part, where nothing has changed it since
             const W = histInputs(was.hist); const M = histInputs(made.hist); const N = JSON.parse(now.hist || '{}');

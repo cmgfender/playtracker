@@ -67,7 +67,12 @@ function withFacts(db, items, sort, values) {
 /** The start of the day a year ago: play before it is a while back. */
 const yearAgo = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setFullYear(d.getFullYear() - 1); return d.getTime(); };
 
-const BY_LAST_PLAY = 'COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id';
+// A title picker follows Library's recent order, including manual sessions and ignoring excluded copies.
+function pickerTitles(db, source, conditions, args, limit = -1) {
+  const sql = gameOrderSQL(source, conditions, { title: true });
+  return db.prepare(`${sql} ${conditions} ORDER BY ${GAME_SORTS.recent} LIMIT ?`).all(...args, limit)
+    .map(({ id, title }) => ({ id, title }));
+}
 
 /** Registers this file's routes on r, in the order they have always had. */
 /** cover_url: a web address (or inline image data), or nothing. Any other scheme (javascript:, file:)
@@ -102,9 +107,9 @@ export function register(r, app, ctx) {
 
   // ---------- games ----------
   // every title, small: the Add play sheet finds the game a sentence names ("2 hours of Hades last night")
-  r.get('/api/v1/games/names', () => ({
-    items: db.prepare(`SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY ${BY_LAST_PLAY}`).all(),
-  }), { summary: 'Every game’s id and title, most recently played first (for naming a game in a sentence)', returns: '{ items: [{ id, title }] }' });
+  r.get('/api/v1/games/names', (c) => ({
+    items: pickerTitles(db, '', 'WHERE g.hidden = 0', [recentFromDay()], c.query.limit == null ? -1 : Math.max(1, toInt(c.query.limit, 1))),
+  }), { summary: 'Every game’s id and title, most recently played first (for naming a game in a sentence)', query: { limit: 'Optional maximum number of titles' }, returns: '{ items: [{ id, title }] }' });
 
   r.get('/api/v1/games/filters', () => filterChoices(db), {
     summary: 'What GET /games can be narrowed by in this library (hidden games left out)',
@@ -116,18 +121,6 @@ export function register(r, app, ctx) {
     const where = [];
     const args = [recentFromDay()];
     let close = '';
-    if (q.q) {
-      // also with spaces and marks left out on both sides: "majoras" finds "Majora’s Mask", "nier automata" finds "NieR:Automata"
-      const squashed = normalizeTitle(q.q).replace(/ /g, '');
-      const words = `(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`;
-      const wordArgs = [likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : [])];
-      // no game has those words: the names close to them, when the caller can say so ("elden rign", "gow")
-      if (q.close === 'true' && !db.prepare(`SELECT 1 FROM games g WHERE ${words} LIMIT 1`).get(...wordArgs)) {
-        const ids = closeTitles(q.q, memo(db, 'games-titles', () => db.prepare(`SELECT g.id, g.title FROM games g ORDER BY ${BY_LAST_PLAY}`).all()));
-        if (ids.length) close = JSON.stringify(ids);
-      }
-      if (close) { where.push('g.id IN (SELECT value FROM json_each(?))'); args.push(close); } else { where.push(words); args.push(...wordArgs); }
-    }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
     // have=subscription,borrowed | none (you have not said)
@@ -190,6 +183,31 @@ export function register(r, app, ctx) {
     const consoles = consolesIn(q.console);
     if (consoles.length) { where.push('g.id IN (SELECT value FROM json_each(?))'); lists.push(idsWhere(gameSystems(db), (on) => consoles.some((k) => on.has(k)))); }
     const asked = [length, achieved, consoles];
+    const filterKey = JSON.stringify([source, args, where, asked]);
+    args.push(...lists);
+    const clause = () => where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const keyFor = () => JSON.stringify([filterKey, q.q, close]);
+    const count = (conditions, bindings) => memo(db, `games-count:${keyFor()}`, () => db.prepare(
+      `SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${gameOrderSQL(source, conditions)} ${conditions})`
+    ).get(...bindings));
+    if (q.q) {
+      // also with spaces and marks left out on both sides: "majoras" finds "Majora’s Mask", "nier automata" finds "NieR:Automata"
+      const squashed = normalizeTitle(q.q).replace(/ /g, '');
+      const words = `(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`;
+      const wordArgs = [likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : [])];
+      // Decide whether to suggest alternatives and rank them within the same shelf.
+      // Applying the filters after taking the closest 24 can discard every eligible game.
+      if (q.close === 'true') {
+        const filters = clause();
+        const exact = filters ? `${filters} AND ${words}` : `WHERE ${words}`;
+        if (!count(exact, [...args, ...wordArgs]).n) {
+          const candidates = memo(db, `games-titles:${filterKey}`, () => pickerTitles(db, source, filters, args));
+          const ids = closeTitles(q.q, candidates);
+          if (ids.length) close = JSON.stringify(ids);
+        }
+      }
+      if (close) { where.push('g.id IN (SELECT value FROM json_each(?))'); args.push(close); } else { where.push(words); args.push(...wordArgs); }
+    }
     const back = q.reverse === 'true';
     const sorts = back ? GAME_SORTS_REVERSED : GAME_SORTS;
     const sortOf = (k) => (k != null && Object.hasOwn(sorts, String(k)) ? sorts[String(k)] : null);
@@ -197,15 +215,14 @@ export function register(r, app, ctx) {
     // Rank before pagination and keep explicit Library sorts unchanged.
     const match = q.sort === 'match' && q.q;
     const order = match && close ? '(SELECT key FROM json_each(?) WHERE value = g.id)' : match
-      ? `CASE WHEN g.title = ? COLLATE NOCASE THEN 0 WHEN g.norm_title = ? THEN 1 ELSE 2 END, ${GAME_SORTS.recent}`
+      ? `CASE WHEN g.title = ? COLLATE NOCASE THEN 0 WHEN g.norm_title = ? THEN 1 WHEN REPLACE(g.norm_title, ' ', '') = ? THEN 2 ELSE 3 END, ${GAME_SORTS.recent}`
       : sortOf(q.sort) || (['length', 'achievements', 'started'].includes(q.sort) ? GAME_SORTS.recent : null) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
-    const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
+    const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q), normalizeTitle(q.q).replace(/ /g, '')] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
-    const conditions = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const cacheKey = JSON.stringify([source, args, where, asked]);
-    args.push(...lists);
-    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${gameOrderSQL(source, conditions)} ${conditions})`).get(...args));
+    const conditions = clause();
+    const cacheKey = keyFor();
+    const totals = count(conditions, args);
     const identify = q.identify === 'true';
     const items = memo(db, `games:${cacheKey}:${q.sort}:${back}:${order}:${limit}:${offset}:${identify}`, () => {
       // which games are on the page, in order, then what each of them shows

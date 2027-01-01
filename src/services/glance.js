@@ -6,7 +6,7 @@
 import { facts, playedOnThisDay, PLAYED_MIN } from './facts.js';
 import { brief, textOf } from './brief.js';
 import { hiddenKinds, showsFact, showsTrophy, trimGlance } from './show.js';
-import { computeStats, hiddenGames, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
+import { computeStats, filter, hiddenGames, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
 import { milestones } from './milestones.js';
 import { finishedIn } from './statusdates.js';
 import { finishForecast } from './forecast.js';
@@ -152,9 +152,15 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
   let playing = null;
   if (pg) {
     const f = finishForecast(db, pg.game_id, { now });
-    const weekMinutes = b?.games?.find((g) => g.game_id === pg.game_id)?.minutes ?? 0;
+    // The brief lists only five leaders. A live game outside that list can
+    // still have tracked play. Use the brief's own seven calendar days.
+    let weekMinutes = b?.games?.find((g) => g.game_id === pg.game_id)?.minutes;
+    if (weekMinutes == null && b?.days?.length && pg.game_id) {
+      const range = filter('p', { gameId: pg.game_id, fromDay: b.days[0].day, toDay: today, estimates: 'exclude' });
+      weekMinutes = Math.round(db.prepare(`SELECT SUM(p.minutes) m ${range.sql}`).get(...range.args).m ?? 0);
+    }
     playing = {
-      ...pg, cover: coverOf(pg.game_id), week_minutes: weekMinutes,
+      ...pg, cover: coverOf(pg.game_id), week_minutes: weekMinutes ?? 0,
       forecast: f?.available ? { state: f.state, percent: f.percent, remaining_minutes: f.remaining_minutes, weeks: f.weeks, text: f.text } : null,
     };
   }
