@@ -465,7 +465,11 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.ok(await n('ach', '.ach-row') >= 3, 'rarest unlocks');
       assert.ok(await n('ach', '.item .badge.good') >= 1, 'recently completed');
       assert.equal(await n('yoy', '.chart.lines svg'), 1, 'year over year');
-      assert.match(await sec('yoy').locator('.ins-lead').innerText(), /so far/);
+      // The current year joins the comparison only after its first play.
+      const [latest, previous] = await S.ok('/stats/years?played=true');
+      const comparison = await sec('yoy').locator('.ins-lead').innerText();
+      assert.ok(comparison.includes(String(latest)) && comparison.includes(String(previous)), comparison);
+      assert.equal(comparison.includes('so far'), latest === new Date().getFullYear(), comparison);
       assert.ok(await n('library', '.mrow') >= 4, 'status and platform rows');
       assert.equal(await n('library', '.chart.scatter svg'), 1, 'completion vs hours');
       assert.equal(await page.locator('#view .ins-none', { hasText: 'Couldn’t load' }).count(), 0);
