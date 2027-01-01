@@ -150,3 +150,34 @@ test('an event says where it was played: every service and console, and who told
     assert.equal(events(await s.feed(path))[0].DESCRIPTION, text, platform);
   }
 });
+
+test('phone calendar can leave out hidden games before paging and counting', async (t) => {
+  const s = await start(t);
+  const a = await s.game('Public');
+  const b = await s.game('Private');
+  const c = await s.game('Excluded');
+  for (const [game_id, ago, minutes] of [[a, 6, 11], [a, 5, 12], [b, 4, 13], [c, 3, 14]]) {
+    await s.ok('/api/v1/sessions', { game_id, minutes, started_at: Date.now() - ago * HOUR });
+  }
+  s.db.prepare('UPDATE entries SET excluded = 1 WHERE game_id = ?').run(c);
+  const hide = (hidden) => s.ok('/api/v1/games/' + b, { hidden }, 'PATCH');
+  const list = (more = '') => s.ok('/api/v1/sessions?visible_only=true&limit=1' + more);
+  await hide(true);
+  const original = await s.ok('/api/v1/sessions?limit=1');
+  assert.equal(original.items[0].game_id, b, 'normal history still includes hidden games');
+  assert.equal(original.visible_only, undefined);
+  const first = await list();
+  assert.deepEqual([first.total, first.total_minutes, first.items[0].minutes], [2, 23, 12]);
+  assert.equal(first.visible_only, true, 'the phone must distinguish an older server that ignored the request');
+  const next = await list('&before=' + first.next);
+  assert.deepEqual([next.total, next.items[0].minutes], [2, 11]);
+  assert.equal((await list('&offset=1')).items[0].minutes, 11);
+  assert.equal((await list('&game_id=' + b)).total, 0);
+  assert.equal((await list('&q=Private&versions=1')).items.length, 0);
+  await hide(false);
+  assert.equal((await list()).total_minutes, 36);
+  await hide(true);
+  await s.ok('/api/v1/games/' + a, { hidden: true }, 'PATCH');
+  const empty = await list();
+  assert.deepEqual([empty.visible_only, empty.items, empty.total, empty.total_minutes], [true, [], 0, 0]);
+});
