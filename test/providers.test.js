@@ -32,7 +32,7 @@ function mockFetch(url, opts = {}) {
     ] } });
   }
   if (u.pathname.includes('GetPlayerSummaries')) {
-    return json({ response: { players: [{ steamid: '76561197960287930', personaname: 'Tester', communityvisibilitystate: 3, timecreated: Math.floor((NOW - 3000 * DAY) / 1000), ...(state.steamGameId ? { gameid: state.steamGameId, gameextrainfo: 'Counter-Strike' } : {}) }] } });
+    return json({ response: { players: [{ steamid: u.searchParams.get('steamids'), personaname: 'Tester', communityvisibilitystate: 3, timecreated: Math.floor((NOW - 3000 * DAY) / 1000), ...(state.steamGameId ? { gameid: state.steamGameId, gameextrainfo: 'Counter-Strike' } : {}) }] } });
   }
   if (u.pathname.includes('GetPlayerAchievements')) {
     return json({ playerstats: { success: true, achievements: [

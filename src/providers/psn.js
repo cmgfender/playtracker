@@ -1,6 +1,7 @@
 import { ProviderError, httpError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { minutesValue } from '../util.js';
 import { otherPlayer } from './serveruser.js';
 
 // Same public client used by the PlayStation App (and the psn-api project).
@@ -14,10 +15,12 @@ const DAY = 86_400_000;
 
 /** Parse ISO-8601 durations like "PT228H56M33S" / "P1DT2H" into whole minutes. */
 export function parseDuration(iso, fallback = 0) {
-  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(String(iso || ''));
+  if (typeof iso !== 'string' || iso.endsWith('T')) return fallback;
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(iso);
   if (!m || !m.slice(1).some(Boolean)) return fallback;
   const [, d = 0, h = 0, min = 0, s = 0] = m;
-  return Math.floor(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
+  const value = minutesValue(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
+  return Number.isFinite(value) ? value : fallback;
 }
 
 /** A PS5 game's key art and logo from its concept's images, for the Apple TV's backdrops: { hero?, logo? }. */
@@ -286,7 +289,7 @@ export const psn = {
       }
     };
     const items = [];
-    const seen = new Set();
+    const seen = new Map();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
     let expected, offset = 0;
     for (let page = 0; page < 1000; page++) {
@@ -303,8 +306,13 @@ export const psn = {
         if (typeof t?.titleId !== 'string' || !t.titleId.trim()) throw incomplete();
         // A title can move between requests. An overlapping page may
         // still provide every title, but no title can be counted twice.
-        if (seen.has(t.titleId)) continue;
-        seen.add(t.titleId);
+        const previous = seen.get(t.titleId);
+        if (previous) {
+          // Do not add two lifetime readings together. A later page can
+          // still supply a duration that the first page could not give.
+          if (previous.playtimeMin == null) previous.playtimeMin = parseDuration(t.playDuration, null);
+          continue;
+        }
         items.push({
           extId: t.titleId,
           title: t.name || t.concept?.name || t.titleId,
@@ -317,6 +325,7 @@ export const psn = {
           groupKey: t.concept?.id ? `psn-concept:${t.concept.id}` : null,
           meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });
+        seen.set(t.titleId,items.at(-1));
       }
       if (offset && seen.size === before && data.titles.length) throw incomplete();
       if (data.nextOffset == null) {
@@ -553,6 +562,10 @@ export const psn = {
       try {
         const data = await ctx.http(`${M}/userProfile/v1/internal/users/${id}/basicPresences?type=primary`, { headers: { Authorization: `Bearer ${tok.access_token}` } }, { retries: 0 });
         const p = data?.basicPresence || {};
+        const expected = account.state.account_id || playerIn(tok.access_token);
+        if (expected && [data?.accountId, p.accountId].some(id => id != null && String(id) !== String(expected))) {
+          return { playing: [], unverified: true, unavailable: 'PlayStation could not confirm your profile.' };
+        }
         const playing = (p.gameTitleInfoList || []).map((g) => ({ extId: g.npTitleId, title: g.titleName, device: g.launchPlatform || g.format || null }));
         const status = p.primaryPlatformInfo?.onlineStatus || p.availability;
         const online = !status ? null : /^online$|^availabletoplay$/i.test(status) ? 'Online' : /offline|unavailable/i.test(status) ? 'Offline' : String(status);
