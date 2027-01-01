@@ -10,6 +10,7 @@ import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
+import { helperAccounts } from '../../services/galaxyhelper.js';
 import { memo, holdingMemo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
@@ -22,7 +23,7 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 // a game kept when its service is unlinked says the service's name, not its key
-const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io', gog: 'GOG', epic: 'Epic Games' };
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', pcgames: 'PC games', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io', gog: 'GOG', epic: 'Epic Games' };
 
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
@@ -371,7 +372,7 @@ export function register(r, app, ctx) {
         db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
         if (!g.survives) kept++;
       }
-      if (providers[account.platform]?.helper && !db.prepare("SELECT 1 FROM accounts WHERE platform IN ('gog', 'epic') AND id <> ?").get(id)) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
+      if (providers[account.platform]?.helper && !helperAccounts(db).some((x) => x.id !== id)) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
       reserveAccountId(db,accountWatermark(db));
       unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
