@@ -54,7 +54,7 @@ const listCard = (title, rows) => (rows.length ? `<div class="card"><div class="
 /** Your story with it, and beside it what the studio is, its series, who it worked with and where you played. */
 function storyCards(l, f, chart) {
   const about = f.guide?.about ? `<div class="card fr-guide"><div class="card-h"><h2>About the studio</h2></div><p class="fr-about">${esc(f.guide.about)}</p></div>` : '';
-  const shared = f.alongside || [];
+  const shared = (f.alongside || []).filter((s) => s.name !== l.name);
   const side = [
     about,
     listCard('Its series', (l.series.length > 1 || f.map?.title !== 'The series behind it' ? l.series.slice(0, 6) : []).map((s) => row(`/legend/series/${encodeURIComponent(s.id)}`, s.name, plural(s.games, 'game'), hours(s.minutes)))),
@@ -73,7 +73,8 @@ export function studioPage(view, l, { back, standing, chart, mount }) {
   mount(view);
   const counts = view.querySelector('#sp-counts');
   if (shows('gamestats')) seriesStats(counts, f, () => !counts.isConnected);
-  franchiseBody(view.querySelector('#lg-series'), f);
+  // (with no game of it yours, the map above already shows them all)
+  if (l.totals.games || !f.map) franchiseBody(view.querySelector('#lg-series'), f);
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
     if (add) addGameModal({ title: add.dataset.addGame, note: `Played it before, or somewhere ${BRAND.name} does not see? Add it with roughly how long and when.` }).catch(() => {});
@@ -83,7 +84,7 @@ export function studioPage(view, l, { back, standing, chart, mount }) {
 
 /** A well-known studio you have nothing of: its name, where it is from, how many games its page lists. */
 const otherCard = (s) => `<a class="fr-card sl-card sl-new" style="${lookVars(s)}" href="${href(s.id)}" data-link>
-    <span class="ttl">${esc(s.name)}</span><span class="sl-n">${s.home ? `${esc(s.home)} · ` : ''}<span class="nowrap">${plural(s.main, 'game')}</span></span></a>`;
+    <span class="ttl${/\S{14}/.test(s.name) ? ' long' : ''}">${esc(s.name)}</span><span class="sl-n">${s.home ? `${esc(s.home)} · ` : ''}<span class="nowrap">${plural(s.main, 'game')}</span></span></a>`;
 
 const left = (s) => (s.mainline?.played ? s.mainline.total - s.mainline.played || 1e6 : 1e7);
 const SORTS = [

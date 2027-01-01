@@ -36,6 +36,8 @@ function prepareStudio(s) {
     lines.push({ name, note, at: list.map((_, i) => games.length + i) });
     for (const [year, title, play] of list) games.push({ key: `s${games.length}`, year, title, play: play || null, keys: [normalizeTitle(yearless(title))] });
   }
+  // (two games of one name, like Bungie's Marathons: the nearest year tells which one yours is)
+  for (const g of games) g.twins = games.filter((x) => x !== g && x.keys[0] === g.keys[0]).map((x) => x.year);
   return { ...s, id: studioId(s.name), games, lines };
 }
 
@@ -104,6 +106,7 @@ export function studioIndex(db, { now = Date.now() } = {}) {
     const items = new Map();
     for (const s of studioCatalog().all) {
       const ids = new Set();
+      const nearest = (e, year) => !e.twins.length || (year == null ? e.twins.every((y) => y < e.year) : e.twins.every((y) => Math.abs(y - year) > Math.abs(e.year - year)));
       const list = s.games.map((e) => {
         const base = { key: e.key, title: e.title, year: e.year, kind: 'main', curated: true, era: null, others: [], addons: [], of: [], versions: [], via: null, ...(e.play ? { play: e.play } : {}) };
         const at = places.entry.get(`${e.year}|${e.title}`);
@@ -116,7 +119,7 @@ export function studioIndex(db, { now = Date.now() } = {}) {
             via: it.via ? { ...it.via, cover_url: through?.cover_url || null, minutes: it.via.kind === 'collection' ? 0 : through?.minutes || 0 } : null };
         }
         // (a game someone else is credited with is another game of that name)
-        const found = [...new Set(e.keys.flatMap((k) => loose.get(k) || []))].filter((g) => (madeBy.has(g.id) ? madeBy.get(g.id).has(s.id) : true) && (g.release_year == null || Math.abs(g.release_year - e.year) <= NEAR || madeBy.get(g.id)?.has(s.id)))
+        const found = [...new Set(e.keys.flatMap((k) => loose.get(k) || []))].filter((g) => (madeBy.has(g.id) ? madeBy.get(g.id).has(s.id) : true) && (g.release_year == null || Math.abs(g.release_year - e.year) <= NEAR || madeBy.get(g.id)?.has(s.id)) && nearest(e, g.release_year))
           .sort((a, b) => b.minutes - a.minutes || RANK[b.state] - RANK[a.state]);
         if (!found.length) return { ...base, game: null, state: 'missing' };
         for (const g of found) if (HAVE(g.state)) ids.add(g.id);
