@@ -3,6 +3,7 @@ import { describe, test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { galaxyReport } from '../src/services/galaxyhelper.js';
+import { nextNumber, sendPc, signature } from './helpers/pc.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
@@ -118,8 +119,8 @@ describe('nothing is counted twice', () => {
     const keys = [(await call('POST', '/api/v1/galaxy/keys', {})).body.token, (await call('POST', '/api/v1/galaxy/keys', {})).body.token];
     const now = [['gog_1', 'Fez', 660, Date.now() - HOUR], LIB[1]];
     for (let i = 0; i < 4; i++) {
-      await call('POST', '/api/v1/galaxy/report', sent(now), keys[0]);
-      await call('POST', '/api/v1/galaxy/report', sent(LIB, { pc: 'LAPTOP' }), keys[1]);
+      await sendPc(base, keys[0], sent(now));
+      await sendPc(base, keys[1], sent(LIB, { pc: 'LAPTOP' }));
     }
     assert.equal(sum(), 960, JSON.stringify(games()));
     assert.deepEqual((await call('GET', '/api/v1/galaxy')).body.pcs.map((p) => p.name), ['GOG Galaxy on DESKTOP-1', 'GOG Galaxy on LAPTOP']);
@@ -220,43 +221,72 @@ describe('from Heroic and Lutris on Linux', () => {
 describe('the key on the PC', () => {
   beforeEach(() => start('a good password'));
   afterEach(() => app.close());
+  const admin = () => app.app.auth.createToken('me').token;
+  const list = sent([['gog_1', 'Fez', 600, Date.now() - DAY]], { pc: '<b>"x' });
+  const set = async () => {
+    const full = admin(); const ids = {};
+    for (const platform of ['gog', 'epic']) ids[platform] = (await call('POST', '/api/v1/accounts', { platform, config: {} }, full)).body.id;
+    return { full, ...ids, ...(await call('POST', '/api/v1/galaxy/keys', {}, full)).body };
+  };
   test('sends play and opens nothing else; gone with the last account, and the helper is told so', async () => {
-    const full = app.app.auth.createToken('me').token;
-    assert.equal((await call('POST', '/api/v1/galaxy/keys', {}, full)).status, 409, 'nothing to send to yet');
-    const gog = (await call('POST', '/api/v1/accounts', { platform: 'gog', config: {} }, full)).body.id;
-    const epic = (await call('POST', '/api/v1/accounts', { platform: 'epic', config: {} }, full)).body.id;
-    const key = (await call('POST', '/api/v1/galaxy/keys', {}, full)).body.token;
-    const list = sent([['gog_1', 'Fez', 600, Date.now() - DAY]], { pc: '<b>"x' });
-    assert.equal((await call('POST', '/api/v1/galaxy/report', list, key)).status, 200);
-    assert.equal(app.app.db.prepare("SELECT name FROM api_tokens WHERE scope = 'helper'").get().name, 'GOG Galaxy on bx');
-    for (const [m, url] of [['GET', '/api/v1/games'], ['GET', '/api/v1/summary'], ['GET', '/api/v1/galaxy'], ['POST', '/api/v1/galaxy/keys'], ['GET', '/api/v1/accounts'], ['POST', `/api/v1/accounts/${gog}/report`], ['GET', '/api/v1/homeassistant/state'], ['GET', '/metrics']]) {
-      assert.equal((await call(m, url, m === 'POST' ? {} : undefined, key)).status, 403, url);
+    assert.equal((await call('POST', '/api/v1/galaxy/keys', {}, admin())).status, 409, 'nothing to send to yet');
+    const { full, gog, epic, token: key } = await set();
+    const ok = await sendPc(base, key, list);
+    assert.deepEqual([ok.status, ok.genuine, ok.body.ok], [200, true, true]);
+    assert.equal(db.prepare("SELECT name FROM api_tokens WHERE scope = 'helper'").get().name, 'GOG Galaxy on bx');
+    for (const [m, url] of [['GET', '/api/v1/games'], ['GET', '/api/v1/summary'], ['GET', '/api/v1/galaxy'], ['POST', '/api/v1/galaxy/keys'], ['GET', '/api/v1/accounts'], ['POST', `/api/v1/accounts/${gog}/report`], ['GET', '/api/v1/homeassistant/state'], ['GET', '/metrics'], ['POST', '/mcp'], ['POST', '/api/v1/galaxy/report']]) {
+      const plain = await call(m, url, m === 'POST' ? {} : undefined, key);
+      assert.ok([401, 403].includes(plain.status), `the key itself opens nothing: ${url} ${plain.status}`);
+      if (url.endsWith('/report') && !url.includes('/accounts/')) continue;
+      const r = await fetch(base + url, { method: m, headers: { Authorization: signature(key, '{}'), 'Content-Type': 'application/json' }, body: m === 'POST' ? '{}' : undefined });
+      assert.ok([401, 403].includes(r.status), `nor a message signed for the report: ${url} ${r.status}`);
     }
-    assert.ok((await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, key)).status >= 400);
     assert.equal((await call('POST', '/api/v1/galaxy/report', list)).status, 401, 'no key');
     await call('DELETE', `/api/v1/accounts/${gog}`, undefined, full);
-    assert.equal((await call('POST', '/api/v1/galaxy/report', list, key)).status, 200, 'Epic is still connected');
+    assert.equal((await sendPc(base, key, list)).status, 200, 'Epic is still connected');
     await call('DELETE', `/api/v1/accounts/${epic}`, undefined, full);
-    const end = await call('POST', '/api/v1/galaxy/report', list, key);
-    assert.deepEqual([end.status, end.body.details.code], [401, 'key_ended']);
+    const end = await sendPc(base, key, list);
+    assert.deepEqual([end.status, end.body.details.code, end.genuine], [410, 'key_ended', true]);
+  });
+  test('a message copied, changed, sent again or made up is refused and changes nothing', async () => {
+    const { token: key } = await set();
+    const text = JSON.stringify(list); const n = nextNumber(); const good = signature(key, text, n);
+    assert.equal((await sendPc(base, key, text, { auth: good, as: text.replace('600', '900') })).status, 401, 'changed on its way');
+    assert.equal((await sendPc(base, key, text, { auth: good })).status, 200, 'the changed one did not use up its number');
+    const again = await sendPc(base, key, text, { auth: good });
+    assert.deepEqual([again.status, again.genuine], [401, false], 'sent a second time');
+    assert.equal((await sendPc(base, key, text, { n: n - 1 })).status, 401, 'an older one that was held back');
+    const [, id, num, hash, mac] = /^Vestigo1 (\w+):(\d+):(\w+):(\w+)$/.exec(signature(key, text));
+    for (const bad of [`Vestigo1 ${id}:${Number(num) + 5}:${hash}:${mac}`, `Vestigo1 ${'0'.repeat(16)}:${num}:${hash}:${mac}`, `Vestigo1 ${id}:${num}:${hash}:${'0'.repeat(64)}`, `Vestigo1 ${id}:${num}:${hash}`, 'Vestigo1', 'Vestigo1 ', `Vestigo1 __proto__:${num}:${hash}:${mac}`, signature('vg_guess', text)]) {
+      const r = await sendPc(base, key, text, { auth: bad }); assert.deepEqual([r.status, r.genuine], [401, false], bad);
+    }
+    assert.deepEqual(games(), [['Fez', 'gog', 600]]);
+    const stored = JSON.stringify([db.prepare('SELECT * FROM settings').all(), db.prepare('SELECT * FROM api_tokens').all()]);
+    assert.ok(!stored.includes(key), 'the key itself is not kept');
+  });
+  test('many at once: each number counts once', async () => {
+    const { token: key } = await set();
+    const text = JSON.stringify({ ...list, same: true }); const auth = signature(key, text);
+    const all = await Promise.all(Array.from({ length: 12 }, () => sendPc(base, key, text, { auth })));
+    assert.equal(all.filter((r) => r.status === 200).length, 1);
   });
   test('the scripts are served without signing in, as plain text', async () => {
-    const py = await fetch(`${base}/helper/launchers.py`);
-    const r = await fetch(`${base}/helper/galaxy.ps1`);
-    for (const x of [r, py]) assert.deepEqual([x.status, x.headers.get('content-type')], [200, 'text/plain; charset=utf-8']);
-    const text = await r.text();
-    assert.ok(!/[^\x00-\x7f]/.test(text), 'Windows PowerShell reads a file without a mark as its own code page'); // eslint-disable-line no-control-regex
+    for (const name of ['launchers.py', 'windows.ps1']) {
+      const r = await fetch(`${base}/helper/${name}`);
+      assert.deepEqual([r.status, r.headers.get('content-type')], [200, 'text/plain; charset=utf-8']);
+      assert.ok(!/[^\x00-\x7f]/.test(await r.text()), 'plain ASCII: Windows PowerShell reads a file without a mark as its own code page'); // eslint-disable-line no-control-regex
+    }
   });
 });
 
 describe('without a password', () => {
   beforeEach(() => start());
   afterEach(() => app.close());
-  test('a key that was turned off is still refused', async () => {
+  test('a key that was turned off is still refused, and one never given too', async () => {
     await connect('gog');
     const { token, id } = (await call('POST', '/api/v1/galaxy/keys', {})).body;
     await call('DELETE', `/api/v1/tokens/${id}`);
-    const end = await call('POST', '/api/v1/galaxy/report', sent([]), token);
-    assert.deepEqual([end.status, end.body.details?.code], [401, 'key_ended']);
+    const never = await sendPc(base, token, sent([])); assert.deepEqual([never.status, never.genuine], [410, true]);
+    const made = await sendPc(base, 'vg_made_up', sent([])); assert.deepEqual([made.status, made.genuine], [401, false]);
   });
 });

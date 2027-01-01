@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Vestigo's helper for Heroic and Lutris on Linux, Steam Deck included.
+"""Vestigo's helper for Linux, Steam Deck included.
 
-Heroic and Lutris keep how long you played each game in files on this computer. This script reads them every
-ten minutes and sends Vestigo the name, minutes, first and last play of your GOG and Epic games. That is all it
-sends: games of other stores and your sign-ins stay here. It only reads, never signs in to GOG or Epic, and
-needs no root.
+Heroic, Lutris and Prism Launcher keep how long you played each game in files on this computer. This script reads
+them every ten minutes and sends Vestigo the name, minutes, first and last play of those games. That is all it
+sends: Steam's games and your sign-ins stay here. It only reads, signs in nowhere, listens on no port and needs no
+root. Every message is signed: the key never crosses the network, and only an answer with Vestigo's signature counts.
 
 It is set up with the line Vestigo shows under Accounts. To take it off, disconnect this computer there: the
 script then removes itself. Or run it with --remove.
 """
+import configparser
+import hashlib
+import hmac
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -32,6 +36,10 @@ NAME = 'vestigo-launchers'
 CRON_MARK = '# Vestigo launcher helper'
 
 HEROIC = [CONFIG / 'heroic', HOME / '.var/app/com.heroicgameslauncher.hgl/config/heroic']
+PRISM = [DATA / 'PrismLauncher', HOME / '.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher']
+REPORT = '/api/v1/galaxy/report'
+# a store's own launcher set up in Lutris is no game
+LAUNCHER = re.compile(r'^(battle\.?net|ea( app| desktop)?|origin|ubisoft connect|uplay|epic games( store| launcher)?|gog galaxy|rockstar games launcher|amazon games|steam|itch(\.io)?|heroic.*|prism launcher|minecraft launcher)$', re.I)
 LUTRIS = [DATA / 'lutris/pga.db', HOME / '.var/app/net.lutris.Lutris/data/lutris/pga.db']
 
 
@@ -39,12 +47,12 @@ class Problem(Exception):
     """Something to tell the person, in words."""
 
 
-def number(value):
+def number(value, most=1e9):
     try:
         n = float(value)
     except (TypeError, ValueError):
         return 0.0
-    return n if 0 < n < 1e9 else 0.0
+    return n if 0 < n < most else 0.0
 
 
 def read_json(file):
@@ -60,8 +68,9 @@ def heroic(folder):
     if not isinstance(times, dict):
         return {}
     names = {}
-    for store, file in (('gog', 'gog_library.json'), ('epic', 'legendary_library.json')):
-        library = read_json(folder / 'store_cache' / file)
+    for store, file in (('gog', 'store_cache/gog_library.json'), ('epic', 'store_cache/legendary_library.json'),
+                        ('pcgames', 'store_cache/nile_library.json'), ('pcgames', 'sideload_apps/library.json')):
+        library = read_json(folder / file)
         lists = [v for v in library.values() if isinstance(v, list)] if isinstance(library, dict) else []
         for g in (g for one in lists for g in one if isinstance(g, dict)):
             if isinstance(g.get('app_name'), str) and isinstance(g.get('title'), str):
@@ -72,7 +81,7 @@ def heroic(folder):
             continue
         store, title = names[app]
         text = lambda k: t[k] if isinstance(t.get(k), str) else None  # noqa: E731
-        games['%s_%s' % (store, app)] = {'title': title, 'minutes': int(number(t.get('totalPlayed'))), 'first': text('firstPlayed'), 'last': text('lastPlayed')}
+        games['%s_%s' % (store, 'heroic:' + app if store == 'pcgames' else app)] = {'title': title, 'minutes': int(number(t.get('totalPlayed'))), 'first': text('firstPlayed'), 'last': text('lastPlayed')}
     return games
 
 
@@ -82,14 +91,40 @@ def lutris(file):
         return {}
     db = sqlite3.connect(file.as_uri() + '?mode=ro', uri=True, timeout=5)
     try:
-        rows = db.execute("SELECT service, service_id, name, playtime, lastplayed FROM games WHERE service IN ('gog', 'egs') AND service_id <> ''").fetchall()
+        rows = db.execute("SELECT service, service_id, slug, name, playtime, lastplayed FROM games WHERE COALESCE(service, '') <> 'steam' AND COALESCE(runner, '') IN ('', 'wine', 'linux', 'dosbox', 'scummvm', 'flatpak')").fetchall()
     finally:
         db.close()
     games = {}
-    for service, app, title, hours, last in rows:
+    for service, app, slug, title, hours, last in rows:
+        if service in ('gog', 'egs') and app:
+            key = '%s_%s' % ('gog' if service == 'gog' else 'epic', app)
+        elif slug and not LAUNCHER.match(str(title or '')):
+            key = 'pcgames_lutris:%s' % slug
+        else:
+            continue
         at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(number(last))) if number(last) else None
-        games['%s_%s' % ('gog' if service == 'gog' else 'epic', app)] = {'title': str(title or ''), 'minutes': round(number(hours) * 60), 'first': None, 'last': at}
+        games[key] = {'title': str(title or ''), 'minutes': round(number(hours) * 60), 'first': None, 'last': at}
     return games
+
+
+def prism(folder):
+    """Prism Launcher's play times: seconds for each instance, all of them Minecraft."""
+    total, last = 0, 0
+    for file in folder.glob('instances/*/instance.cfg'):
+        values = configparser.RawConfigParser(strict=False)
+        try:
+            text = file.read_text('utf-8')
+            values.read_string(text if text.lstrip().startswith('[') else '[General]\n' + text)
+        except (OSError, ValueError, configparser.Error):
+            continue
+        get = lambda k, most=1e9: number(values.get('General', k, fallback=0), most)  # noqa: E731
+        total += get('totalTimePlayed')
+        started = get('lastLaunchTime', 1e13) / 1000
+        last = max(last, started + get('lastTimePlayed') if started else 0)
+    if not total:
+        return {}
+    at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(last)) if last else None
+    return {'pcgames_minecraft:java': {'title': 'Minecraft: Java Edition', 'minutes': round(total / 60), 'first': None, 'last': at}}
 
 
 def latest(a, b):
@@ -103,7 +138,7 @@ def earliest(a, b):
 def read_all():
     """What was played in each launcher, added up. (Two places of one launcher are copies: the higher counts.)"""
     total, found = {}, []
-    for label, read, places in (('Heroic', heroic, HEROIC), ('Lutris', lutris, LUTRIS)):
+    for label, read, places in (('Heroic', heroic, HEROIC), ('Lutris', lutris, LUTRIS), ('Prism Launcher', prism, PRISM)):
         one = {}
         for place in places:
             if place.exists() and label not in found:
@@ -121,27 +156,50 @@ def read_all():
     return [{'key': k, **g} for k, g in sorted(total.items()) if g['title'] and (g['minutes'] or g['last'])], found
 
 
-def send(server, key, games, found):
+def sign(key, *parts):
+    return hmac.new(key.encode(), '\n'.join(('v1',) + parts).encode(), hashlib.sha256).hexdigest()
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        """A signed message goes where you set it up, and nowhere else."""
+
+
+def send(saved, games, found):
+    """The answer's code and content, and whether Vestigo itself gave it."""
+    server, key = saved['server'], saved['key']
+    # (a number is never used twice, even if this stops right after)
+    saved['number'] = max(saved.get('number', 0) + 1, int(time.time() * 1000))
+    if SETTINGS.exists():
+        save(saved)
+    n = str(saved['number'])
     body = json.dumps({'pc': os.uname().nodename, 'from': found, 'games': games}).encode()
-    request = urllib.request.Request(server + '/api/v1/galaxy/report', data=body, method='POST',
-                                     headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'User-Agent': 'Vestigo-helper'})
+    digest = hashlib.sha256(body).hexdigest()
+    who = hashlib.sha256(('id:' + key).encode()).hexdigest()[:16]
+    request = urllib.request.Request(server + REPORT, data=body, method='POST', headers={
+        'Authorization': 'Vestigo1 ' + ':'.join((who, n, digest, sign(key, 'POST', REPORT, n, digest))),
+        'Content-Type': 'application/json', 'User-Agent': 'Vestigo-helper'})
     try:
-        with urllib.request.urlopen(request, timeout=90) as r:
-            status, text = r.status, r.read()
+        with urllib.request.build_opener(Stay).open(request, timeout=90) as r:
+            status, text, given = r.status, r.read(1000000), r.headers.get('X-Vestigo-Signature')
     except urllib.error.HTTPError as e:
-        status, text = e.code, e.read()
+        status, text, given = e.code, e.read(1000000), e.headers.get('X-Vestigo-Signature')
     except OSError as e:
         raise Problem('Vestigo did not answer at %s. %s' % (server, getattr(e, 'reason', e))) from e
     try:
         answer = json.loads(text)
     except ValueError:
         answer = None
-    return status, answer if isinstance(answer, dict) else {}
+    genuine = hmac.compare_digest(given or '', sign(key, 'answer', n, str(status), hashlib.sha256(text).hexdigest()))
+    return status, answer if isinstance(answer, dict) else {}, genuine
 
 
-def ended(answer):
-    """Was this computer disconnected in Vestigo?"""
-    return isinstance(answer.get('details'), dict) and answer['details'].get('code') == 'key_ended'
+def save(saved):
+    """The settings, which only this user may read."""
+    new = SETTINGS.with_suffix('.new')
+    with open(os.open(str(new), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        json.dump(saved, f)
+    new.replace(SETTINGS)
 
 
 def run(*command, **more):
@@ -160,14 +218,14 @@ def start():
     python = sys.executable or 'python3'
     if shutil.which('systemctl'):
         UNITS.mkdir(parents=True, exist_ok=True)
-        (UNITS / (NAME + '.service')).write_text('[Unit]\nDescription=Sends GOG and Epic play time to Vestigo\n\n[Service]\nType=oneshot\nExecStart="%s" "%s" --run\n' % (python.replace('%', '%%'), str(SCRIPT).replace('%', '%%')))
-        (UNITS / (NAME + '.timer')).write_text('[Unit]\nDescription=Sends GOG and Epic play time to Vestigo\n\n[Timer]\nOnCalendar=*:0/10\nRandomizedDelaySec=60\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n')
+        (UNITS / (NAME + '.service')).write_text('[Unit]\nDescription=Sends play time to Vestigo\n\n[Service]\nType=oneshot\nNice=10\nNoNewPrivileges=true\nExecStart="%s" -I "%s" --run\n' % (python.replace('%', '%%'), str(SCRIPT).replace('%', '%%')))
+        (UNITS / (NAME + '.timer')).write_text('[Unit]\nDescription=Sends play time to Vestigo\n\n[Timer]\nOnCalendar=*:0/10\nRandomizedDelaySec=60\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n')
         run('systemctl', '--user', 'daemon-reload')
         if run('systemctl', '--user', 'enable', '--now', NAME + '.timer').returncode == 0:
             return True
         for end in ('.service', '.timer'):
             (UNITS / (NAME + end)).unlink()
-    return bool(shutil.which('crontab')) and crontab('*/10 * * * * "%s" "%s" --run %s' % (python.replace('%', '\\%'), str(SCRIPT).replace('%', '\\%'), CRON_MARK))
+    return bool(shutil.which('crontab')) and crontab('*/10 * * * * "%s" -I "%s" --run %s' % (python.replace('%', '\\%'), str(SCRIPT).replace('%', '\\%'), CRON_MARK))
 
 
 def remove():
@@ -192,11 +250,11 @@ def log(line):
 def look():
     saved = read_json(SETTINGS) or {}
     try:
-        status, answer = send(saved['server'], saved['key'], *read_all())
+        status, answer, genuine = send(saved, *read_all())
     except (Problem, KeyError) as e:
         log(str(e))
         return
-    if ended(answer):
+    if status == 410 and genuine:
         remove()
     else:
         log('Sent.' if status == 200 else 'Vestigo answered %s: %s' % (status, answer.get('error', '')))
@@ -208,32 +266,30 @@ def set_up(server, key):
         raise Problem('Copy the whole line from Vestigo, under Accounts, and paste it here again.')
     games, found = read_all()
     if not found:
-        raise Problem('Neither Heroic nor Lutris was found for this user. Play a game in one of them first, then paste the line again.')
-    print('Reading your play time from %s...' % ' and '.join(found))
-    status, answer = send(server, key, games, found)
-    if ended(answer):
+        raise Problem('Heroic, Lutris and Prism Launcher were not found for this user. Play a game in one of them first, then paste the line again.')
+    print('Reading your play time from %s...' % ' and '.join(filter(None, (', '.join(found[:-1]), found[-1]))))
+    saved = {'server': server, 'key': hashlib.sha256(key.encode()).hexdigest()}
+    status, answer, genuine = send(saved, games, found)
+    if status == 401 or (status == 410 and genuine):
         raise Problem('This line is not complete, or this computer was disconnected since. Make a new line in Vestigo, under Accounts.')
     if status != 200 or not answer.get('ok'):
         raise Problem('Vestigo said: %s' % answer['error'] if answer.get('error') else
                       '%s answered, but not as Vestigo does (code %s). If a sign-in page stands in front of it, use its address at home.' % (server, status))
-    try:
-        with urllib.request.urlopen(urllib.request.Request(server + '/helper/launchers.py', headers={'User-Agent': 'Vestigo-helper'}), timeout=60) as r:
-            code = r.read()
-    except OSError as e:
-        raise Problem('The script could not be saved: %s' % e) from e
+    if not genuine:
+        raise Problem('The answer from %s was changed on its way here, so nothing was set up.' % server)
+    # (this very script stays, the one the pasted line checked)
+    code = Path(__file__).read_bytes()
     FOLDER.mkdir(parents=True, exist_ok=True)
     SCRIPT.write_bytes(code)
-    # (only this user may read the key)
-    with open(os.open(str(SETTINGS), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-        json.dump({'server': server, 'key': key}, f)
+    save(saved)
     log('Set up.')
     for a in answer.get('accounts', []):
-        print('  %s: %s played games' % ('GOG' if a['platform'] == 'gog' else 'Epic', a['games']))
+        print('  %s: %s played games' % ({'gog': 'GOG', 'epic': 'Epic'}.get(a['platform'], 'Other PC games'), a['games']))
     if start():
         print('Done. Vestigo now follows along by itself while this computer is on. You can close this window.')
     else:
         print('Your games are in Vestigo. It can\'t follow along by itself, because this system has no systemd for users and no cron.\n'
-              'Have this run every ten minutes:\n  python3 "%s" --run' % SCRIPT)
+              'Have this run every ten minutes:\n  python3 -I "%s" --run' % SCRIPT)
 
 
 def main(args):

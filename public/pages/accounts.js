@@ -9,6 +9,7 @@ import { exactPlaytime } from '../playtext.js';
 import { fixCall, fixSheet, reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
+import { PC_LINE } from '../pcline.js';
 
 function accountPath(a, unlink = false) {
   const path = '/accounts/' + a.id;
@@ -113,6 +114,7 @@ export const FOR = {
   tachi: 'Rhythm games',
   itch: 'PC games from the itch app',
   gog: 'PC games',
+  pcgames: 'Battle.net, EA, Ubisoft, Riot and games from no store',
   epic: 'PC games, as your launcher counts them',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
@@ -139,7 +141,7 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
-// ---------- GOG and Epic: a small helper on the PC (public/helper/galaxy.ps1 on Windows, launchers.py on Linux) ----------
+// ---------- GOG, Epic and every other PC game: a small helper on the PC (public/helper/windows.ps1, launchers.py on Linux) ----------
 
 /** The line to paste on the PC, and the wait until that PC has sent something. */
 function pcSheet(info, { done = rerender } = {}) {
@@ -147,22 +149,20 @@ function pcSheet(info, { done = rerender } = {}) {
   const at = location.origin;
   const SYSTEMS = {
     windows: {
-      name: 'Windows',
-      steps: [`Open this page on the PC where GOG Galaxy is, so you can copy the line below.${info.id === 'epic' ? ' In Galaxy, connect Epic under Settings, then Integrations.' : ''}`,
+      name: 'Windows', script: 'windows.ps1',
+      steps: [`Open this page on the PC you play on, so you can copy the line below.${info.id === 'epic' ? ' For the hours you already have, connect Epic in GOG Galaxy first, under Settings, then Integrations.' : ''}`,
         'Open the Start menu, type <b>PowerShell</b> and open <b>Windows PowerShell</b>.', 'Paste this line there and press Enter.'],
-      line: (key) => `& ([scriptblock]::Create((irm '${at}/helper/galaxy.ps1'))) '${at}' '${key}'`,
-      script: 'galaxy.ps1', reads: 'GOG Galaxy’s own record', root: 'administrator',
+      what: `One small program that notices when a game is running and sends ${BRAND.name} its name, its store, and when it started and ended. Your Steam and Xbox hours still come from those accounts. If GOG Galaxy is there, it also sends the hours Galaxy has kept for GOG and Epic. It opens no game, signs in nowhere, listens to nobody and needs no administrator. Windows makes it on your PC from a script you can read.`,
     },
     linux: {
-      name: 'Linux or Steam Deck',
-      steps: ['Open this page on the computer where you play with Heroic or Lutris, so you can copy the line below. On a Steam Deck, switch to Desktop Mode first.',
+      name: 'Linux or Steam Deck', script: 'launchers.py',
+      steps: ['Open this page on the computer where you play with Heroic, Lutris or Prism Launcher, so you can copy the line below. On a Steam Deck, switch to Desktop Mode first.',
         'Open a terminal. On a Steam Deck it is called <b>Konsole</b>.', 'Paste this line there and press Enter.'],
-      line: (key) => `curl -fsSL '${at}/helper/launchers.py' | python3 - '${at}' '${key}'`,
-      script: 'launchers.py', reads: 'Heroic’s and Lutris’s own records', root: 'root',
+      what: `A short script that looks at the hours Heroic, Lutris and Prism Launcher keep, every ten minutes, and sends ${BRAND.name} the name, minutes and last play of those games. Steam’s games stay out. It signs in nowhere, listens to nobody and needs no root.`,
     },
   };
   let on = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'windows';
-  const what = () => `A short script that looks at ${SYSTEMS[on].reads} every ten minutes and sends ${BRAND.name} the name, minutes and last play of your GOG and Epic games. It sends nothing else, never signs in to GOG or Epic, and needs no ${SYSTEMS[on].root}. <a class="link" href="/helper/${SYSTEMS[on].script}" target="_blank" rel="noopener">Read the script</a>. To take it off, open this account and disconnect the PC.`;
+  const what = () => `${SYSTEMS[on].what} <a class="link" href="/helper/${SYSTEMS[on].script}" target="_blank" rel="noopener">Read the script</a>. Every message is signed, and the key itself never crosses your network. To take it off, open this account and disconnect the PC.`;
   const steps = () => SYSTEMS[on].steps.map((x) => `<li>${x}</li>`).join('');
   modal({
     title: 'Set up your PC',
@@ -172,16 +172,19 @@ function pcSheet(info, { done = rerender } = {}) {
       <button class="btn primary" id="pc-copy" disabled>Copy the line</button>
       <p class="small" id="pc-wait" role="status" style="margin:14px 0 0"></p>
       ${near ? '<p class="small muted">This address only works on the computer Vestigo runs on. For another PC, open Vestigo by its address in your network first.</p>' : ''}
+      <details id="pc-more" style="margin-top:10px"${on === 'windows' ? '' : ' hidden'}><summary class="small muted" style="cursor:pointer">Are some of your games in a folder of their own?</summary><div class="field" style="margin-top:8px"><label for="pc-folder">The folder they are in</label><input class="input" id="pc-folder" placeholder="D:\\My games" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">Only for games from no store. Each game needs a folder of its own in there. A folder called Games on any drive is found by itself.</div></div></details>
       <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">What does this put on my PC?</summary><p class="small muted" id="pc-what">${what()}</p></details>`,
     foot: '<span class="grow"></span><button class="btn" data-close>Close</button>',
     async onMount(el, close) {
       const line = el.querySelector('#pc-line'); const wait = el.querySelector('#pc-wait'); const copy = el.querySelector('#pc-copy');
       let key = null;
-      const show = () => { if (key) line.textContent = SYSTEMS[on].line(key.token); };
+      const folder = el.querySelector('#pc-folder');
+      const show = () => { if (key) line.textContent = PC_LINE[on]({ at, key: key.token, sums: key.sums, folder: folder.value.trim() }); };
+      folder.addEventListener('input', show);
       for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => {
         on = b.dataset.system;
         for (const x of el.querySelectorAll('[data-system]')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
-        el.querySelector('#pc-steps').innerHTML = steps(); el.querySelector('#pc-what').innerHTML = what(); show();
+        el.querySelector('#pc-steps').innerHTML = steps(); el.querySelector('#pc-what').innerHTML = what(); el.querySelector('#pc-more').hidden = on !== 'windows'; show();
       });
       try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); } catch (e) { line.textContent = e.message; return; }
       show(); copy.disabled = false;

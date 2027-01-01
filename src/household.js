@@ -354,6 +354,8 @@ export class Household {
         const key = mcp && app.auth.mcpKey(req);
         const hash = mcp ? key && app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(key.id)?.token_hash : link ? link[1]+':'+digest(link[2]) : who?.ok && who.via==='token' &&
           app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(who.token_id)?.token_hash;
+        // (a PC whose key was ended: that library itself tells its helper so)
+        if (who?.pc && !who.ok) return { app, member:m, who, valid:() => active(this.member(m.id)) && this.librariesMatch(m,app) };
         if (!hash) continue;
         const valid = () => active(this.member(m.id)) && this.librariesMatch(m,app) &&
           !!app.db.prepare('SELECT 1 FROM api_tokens WHERE token_hash=?').get(hash);
