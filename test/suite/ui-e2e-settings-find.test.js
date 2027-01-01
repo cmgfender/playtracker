@@ -155,7 +155,8 @@ describe('Settings, found and understood', { skip: skipReason || false }, () => 
       await page.locator('#toasts .toast-act', { hasText: 'Undo' }).click();
       await shows();
     };
-    await undone('appearance', () => page.locator('.page-h').getByText(/\d,\d{3}\.\dh total/).waitFor());
+    // (whole hours have no decimal: the demo's total is one on some days)
+    await undone('appearance', () => page.locator('.page-h').getByText(/\d,\d{3}(\.\d)?h total/).waitFor());
     await undone('home', () => page.waitForFunction(() => !/Top games/.test(document.querySelector('#view').innerText)));
     await S.ok('/settings', { method: 'PUT', body: { time_format: 'hm', dashboard_layout: (await S.ok('/settings')).display_defaults.dashboard_layout } });
   }));
