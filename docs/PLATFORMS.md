@@ -378,22 +378,26 @@ Vestigo is not affiliated with Bungie.
 
 Vestigo is not affiliated with itch.io.
 
-## GOG and Epic (through GOG Galaxy on a PC)
+## GOG and Epic (through the launcher on a PC)
 
-GOG's user agreement doesn't let other programs collect from its services, and Epic has no official way to read play time. GOG Galaxy keeps both on the player's own PC, in `galaxy-2.0.db`, so nothing is asked of either store.
+GOG's user agreement doesn't let other programs collect from its services, and Epic has no official way to read play time. The launchers keep both on the player's own PC, so nothing is asked of either store: GOG Galaxy in `galaxy-2.0.db` on Windows, Heroic in `store/timestamp.json` and Lutris in `pga.db` on Linux.
 
-- **The helper** is one PowerShell script, [`public/helper/galaxy.ps1`](../public/helper/galaxy.ps1). The line shown under Accounts runs it once, and it then starts from the Task Scheduler every ten minutes, without a window and without administrator rights. It reads the database with the SQLite that is part of Windows, while Galaxy runs.
-- **What it sends** to `POST /api/v1/galaxy/report`: the release id, name, minutes and last play of games whose id starts with `gog_` or `epic_`, the GOG user number they belong to, and which ids are extras. Other stores' games and the sign-ins in the same file are never read into a message.
-- **Its key** opens that one address. It is kept encrypted for the Windows user. When the key is turned off in Vestigo, or the last of the two accounts is disconnected, the server answers 410 and the helper removes its task and its folder.
+- **The helper on Windows** is one PowerShell script, [`public/helper/galaxy.ps1`](../public/helper/galaxy.ps1). The line shown under Accounts runs it once, and it then starts from the Task Scheduler every ten minutes, without a window and without administrator rights. It reads the database with the SQLite that is part of Windows, while Galaxy runs.
+- **The helper on Linux** is one Python script, [`public/helper/launchers.py`](../public/helper/launchers.py), for Python 3.6 or later with nothing to install. A systemd timer of the user starts it every ten minutes, or cron where there is no such timer. It reads Heroic and Lutris, installed normally or from Flathub, and needs no root. A Steam Deck has all it needs.
+- **What they send** to `POST /api/v1/galaxy/report`: the store's id, name, minutes and last play of GOG and Epic games. From Galaxy also the GOG user number they belong to and which ids are extras, and from Heroic when a game was first played. Other stores' games and the sign-ins kept beside them are never read into a message.
+- **Their key** opens that one address. On Windows it is kept encrypted for the Windows user, and on Linux in a file only that user can read. When the key is turned off in Vestigo, or the last of the two accounts is disconnected, the server answers that the key has ended and the helper removes itself.
 - **Totals** go through the same engine as Steam's. A look that finds nothing new only moves the start of the next session's window, and adds no line to the sync history.
-- **Last played:** Galaxy doesn't say whether its time is a game's start or its end. The first sitting of 30 minutes or more that appears between two looks shows which, and every later one is placed by it.
-- **Joining:** games imported before from Galaxy's file, Heroic or Playnite become the account's, with their hours counted once. Trackers such as GameScrobbler leave these games to the account.
+- **Last played:** Heroic and Lutris write when a game closed. Galaxy doesn't say whether its time is a game's start or its end. The first sitting of 30 minutes or more that appears between two looks shows which, and every later one is placed by it.
+- **Heroic's totals** can include play from other computers, because Heroic takes over the store's own total when you open a game's page. Time that arrives without new play on that computer is added as history, not as a session.
+- **Several computers** can send to the same accounts. The highest total of a game counts, and each computer's play is placed since its own last look, so a Steam Deck that was offline keeps its evening.
+- **Joining:** games imported before from Galaxy's file, Heroic, Lutris or Playnite become the account's, with their hours counted once. Trackers such as GameScrobbler leave these games to the account.
 
 Limits:
 
-- Windows only. Play that Galaxy didn't see isn't here.
-- One GOG user a library: a PC where somebody else is signed in to Galaxy is refused.
-- Two PCs can send to the same account. The higher total of a game counts, so Epic play that each PC counted by itself isn't added up.
+- Windows and Linux, not a Mac. Play the launcher didn't see isn't here.
+- One GOG user a library: a PC where somebody else is signed in to Galaxy is refused. Heroic and Lutris don't say who played.
+- Play that each computer counted only for itself isn't added up: Lutris on two computers, Epic in Galaxy, or Heroic with its play time sync turned off.
+- On one computer, Heroic's and Lutris's times for the same game are added together.
 
 ## Tachi (Kamaitachi and Bokutachi)
 

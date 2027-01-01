@@ -550,7 +550,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
 
     stats.games_changed++;
-    let [ws, we] = model.window(entry.last_synced_at || prevSync || entry.first_seen_at, now);
+    // (sinceLook: one of several reporters looked last then, so its gain can be older than the latest report)
+    let [ws, we] = model.window(Math.min(it.sinceLook ?? Infinity, entry.last_synced_at || prevSync || entry.first_seen_at), now);
     // days the platform lists that were over before this window: the play goes on them
     for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: prevMeta.recent_days, long: env.typical.long }) : []) {
       current.ext = extId;

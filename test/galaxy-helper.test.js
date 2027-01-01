@@ -166,6 +166,57 @@ describe('following along', () => {
   });
 });
 
+describe('from Heroic and Lutris on Linux', () => {
+  const T0 = Date.UTC(2026, 9, 5, 12); const before = T0 - 30 * DAY;
+  beforeEach(async () => { mock.timers.enable({ apis: ['Date'], now: T0 }); await start(); await connect('gog'); await connect('epic'); });
+  afterEach(async () => { await app.close(); mock.timers.reset(); });
+  const iso = (t) => (t ? new Date(t).toISOString() : '');
+  /** list: [key, title, minutes, last (when it ended), first] as launchers.py reads them; `pc`: which one sends. */
+  const look = (t, list, pc = 1) => { mock.timers.setTime(t); return galaxyReport(app.app, { from: ['Heroic'], games: list.map(([key, title, minutes, last, first = before]) => ({ key, title, minutes, last: iso(last), first: iso(first) })) }, pc); };
+  const keys = () => { for (const id of [1, 2]) db.prepare("INSERT INTO api_tokens(id, name, token_hash, prefix, created_at, scope) VALUES (?, 'x', ?, 'x', 0, 'helper')").run(id, `helper:${id}`); };
+  const FEZ = ['gog_1', 'Fez', 600, before];
+
+  test('an evening lands at its own time, and odd rows stay out', async () => {
+    await look(T0, [FEZ, ['steam_1', 'Portal 2', 50, before], ['gog_5', ' ', 50, before], ['gog_6', 'Late', -5, before], ['gog_7', 'Huge', 1e12, before], null, 7].filter(Array.isArray));
+    await look(T0 + HOUR, [FEZ]);
+    await look(T0 + 4 * HOUR, [['gog_1', 'Fez', 690, T0 + 3.5 * HOUR]]);
+    assert.deepEqual(plays(), [['Fez', 90, T0 + 2 * HOUR, T0 + 3.5 * HOUR]]);
+    assert.deepEqual(games(), [['Fez', 'gog', 690]]);
+    for (const bad of [[null, 7, 'x', [], {}], [{ key: 'gog_9', title: 5, minutes: 5 }], [{ key: 'gog_9', title: 'No minutes' }]]) assert.equal((await call('POST', '/api/v1/galaxy/report', { games: bad })).status, 200);
+    assert.equal((await call('POST', '/api/v1/galaxy/report', { games: Array(60_001).fill({}) })).status, 400);
+    assert.equal(sum(), 690);
+  });
+  test('hours Heroic takes over from the store are history, for a game it had and for a new one', async () => {
+    await look(T0, [FEZ]);
+    await look(T0 + 10 * MIN, [['gog_1', 'Fez', 605, before], ['gog_2', 'Inside', 8, 0, 0], ['epic_a', 'Control', 3000, T0 + 9 * MIN, T0 + 5 * MIN]]);
+    assert.deepEqual(plays(), []);
+    assert.deepEqual(games(), [['Control', 'epic', 3000], ['Fez', 'gog', 605], ['Inside', 'gog', 8]]);
+  });
+  test('a game first played here is play', async () => {
+    await look(T0, [FEZ]);
+    await look(T0 + 3 * HOUR, [FEZ, ['epic_a', 'Control', 60, T0 + 2 * HOUR, T0 + HOUR]]);
+    assert.deepEqual(plays(), [['Control', 60, T0 + HOUR, T0 + 2 * HOUR]]);
+  });
+  test('a Steam Deck that was offline keeps its evening, though a PC looked every ten minutes', async () => {
+    keys();
+    await look(T0, [FEZ], 1); await look(T0, [FEZ], 2);
+    for (let t = T0 + 10 * MIN; t <= T0 + 20 * HOUR; t += 10 * MIN) await look(t, [FEZ], 1);
+    await look(T0 + 20 * HOUR + 5 * MIN, [['gog_1', 'Fez', 720, T0 + 6 * HOUR]], 2);
+    assert.deepEqual(plays(), [['Fez', 120, T0 + 4 * HOUR, T0 + 6 * HOUR]]);
+    await look(T0 + 20 * HOUR + 10 * MIN, [['gog_1', 'Fez', 720, before]], 1); // (Heroic there took the new total over)
+    assert.equal(sum(), 720); assert.equal(plays().length, 1);
+  });
+  test('GOG Galaxy on Windows beside it: the same games, counted once', async () => {
+    await galaxyReport(app.app, sent([['gog_1', 'Fez', 600, before], ['epic_Other', 'Control', 300, before]]), 0);
+    for (let i = 1; i < 4; i++) {
+      await look(T0 + i * HOUR, [FEZ, ['epic_a', 'Control', 300, before]]);
+      await galaxyReport(app.app, sent([['gog_1', 'Fez', 600, before], ['epic_Other', 'Control', 300, before]]), 0);
+    }
+    assert.deepEqual(games(), [['Control', 'epic', 300], ['Fez', 'gog', 600]]);
+    assert.deepEqual(plays(), []);
+  });
+});
+
 describe('the key on the PC', () => {
   beforeEach(() => start('a good password'));
   afterEach(() => app.close());
@@ -187,11 +238,12 @@ describe('the key on the PC', () => {
     assert.equal((await call('POST', '/api/v1/galaxy/report', list, key)).status, 200, 'Epic is still connected');
     await call('DELETE', `/api/v1/accounts/${epic}`, undefined, full);
     const end = await call('POST', '/api/v1/galaxy/report', list, key);
-    assert.deepEqual([end.status, end.body.details.code], [410, 'key_ended']);
+    assert.deepEqual([end.status, end.body.details.code], [401, 'key_ended']);
   });
-  test('the script is served without signing in, as plain text', async () => {
+  test('the scripts are served without signing in, as plain text', async () => {
+    const py = await fetch(`${base}/helper/launchers.py`);
     const r = await fetch(`${base}/helper/galaxy.ps1`);
-    assert.deepEqual([r.status, r.headers.get('content-type')], [200, 'text/plain; charset=utf-8']);
+    for (const x of [r, py]) assert.deepEqual([x.status, x.headers.get('content-type')], [200, 'text/plain; charset=utf-8']);
     const text = await r.text();
     assert.ok(!/[^\x00-\x7f]/.test(text), 'Windows PowerShell reads a file without a mark as its own code page'); // eslint-disable-line no-control-regex
   });
@@ -204,6 +256,7 @@ describe('without a password', () => {
     await connect('gog');
     const { token, id } = (await call('POST', '/api/v1/galaxy/keys', {})).body;
     await call('DELETE', `/api/v1/tokens/${id}`);
-    assert.equal((await call('POST', '/api/v1/galaxy/report', sent([]), token)).status, 410);
+    const end = await call('POST', '/api/v1/galaxy/report', sent([]), token);
+    assert.deepEqual([end.status, end.body.details?.code], [401, 'key_ended']);
   });
 });

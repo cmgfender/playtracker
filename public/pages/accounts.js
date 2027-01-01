@@ -113,7 +113,7 @@ export const FOR = {
   tachi: 'Rhythm games',
   itch: 'PC games from the itch app',
   gog: 'PC games',
-  epic: 'PC games, as GOG Galaxy counts them',
+  epic: 'PC games, as your launcher counts them',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
@@ -139,33 +139,55 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
-// ---------- GOG and Epic: a small helper on the PC (public/helper/galaxy.ps1) ----------
+// ---------- GOG and Epic: a small helper on the PC (public/helper/galaxy.ps1 on Windows, launchers.py on Linux) ----------
 
 /** The line to paste on the PC, and the wait until that PC has sent something. */
 function pcSheet(info, { done = rerender } = {}) {
   const near = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const at = location.origin;
+  const SYSTEMS = {
+    windows: {
+      name: 'Windows',
+      steps: [`Open this page on the PC where GOG Galaxy is, so you can copy the line below.${info.id === 'epic' ? ' In Galaxy, connect Epic under Settings, then Integrations.' : ''}`,
+        'Open the Start menu, type <b>PowerShell</b> and open <b>Windows PowerShell</b>.', 'Paste this line there and press Enter.'],
+      line: (key) => `& ([scriptblock]::Create((irm '${at}/helper/galaxy.ps1'))) '${at}' '${key}'`,
+      script: 'galaxy.ps1', reads: 'GOG Galaxy’s own record', root: 'administrator',
+    },
+    linux: {
+      name: 'Linux or Steam Deck',
+      steps: ['Open this page on the computer where you play with Heroic or Lutris, so you can copy the line below. On a Steam Deck, switch to Desktop Mode first.',
+        'Open a terminal. On a Steam Deck it is called <b>Konsole</b>.', 'Paste this line there and press Enter.'],
+      line: (key) => `curl -fsSL '${at}/helper/launchers.py' | python3 - '${at}' '${key}'`,
+      script: 'launchers.py', reads: 'Heroic’s and Lutris’s own records', root: 'root',
+    },
+  };
+  let on = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'windows';
+  const what = () => `A short script that looks at ${SYSTEMS[on].reads} every ten minutes and sends ${BRAND.name} the name, minutes and last play of your GOG and Epic games. It sends nothing else, never signs in to GOG or Epic, and needs no ${SYSTEMS[on].root}. <a class="link" href="/helper/${SYSTEMS[on].script}" target="_blank" rel="noopener">Read the script</a>. To take it off, open this account and disconnect the PC.`;
+  const steps = () => SYSTEMS[on].steps.map((x) => `<li>${x}</li>`).join('');
   modal({
     title: 'Set up your PC',
-    body: `<ol class="acc-steps" style="margin:0">
-        <li>Open this page on the PC where GOG Galaxy is, so you can copy the line below.${info.id === 'epic' ? ' In Galaxy, connect Epic under Settings, then Integrations.' : ''}</li>
-        <li>Open the Start menu, type <b>PowerShell</b> and open <b>Windows PowerShell</b>.</li>
-        <li>Paste this line there and press Enter.</li></ol>
+    body: `<div class="seg" role="group" aria-label="What the PC runs" style="margin-bottom:14px">${Object.entries(SYSTEMS).map(([k, x]) => `<button type="button" data-system="${k}" aria-pressed="${k === on}"${k === on ? ' class="on"' : ''}>${x.name}</button>`).join('')}</div>
+      <ol class="acc-steps" id="pc-steps" style="margin:0">${steps()}</ol>
       <pre class="code" id="pc-line" tabindex="0" aria-label="The line to paste" style="white-space:pre-wrap;word-break:break-all;margin:12px 0">Making the line…</pre>
       <button class="btn primary" id="pc-copy" disabled>Copy the line</button>
       <p class="small" id="pc-wait" role="status" style="margin:14px 0 0"></p>
       ${near ? '<p class="small muted">This address only works on the computer Vestigo runs on. For another PC, open Vestigo by its address in your network first.</p>' : ''}
-      <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">What does this put on my PC?</summary><p class="small muted">A short script that looks at GOG Galaxy’s own record every ten minutes and sends ${BRAND.name} the name, minutes and last play of your GOG and Epic games. It sends nothing else, never signs in to GOG or Epic, and needs no administrator. <a class="link" href="/helper/galaxy.ps1" target="_blank" rel="noopener">Read the script</a>. To take it off, open this account and disconnect the PC.</p></details>`,
+      <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">What does this put on my PC?</summary><p class="small muted" id="pc-what">${what()}</p></details>`,
     foot: '<span class="grow"></span><button class="btn" data-close>Close</button>',
     async onMount(el, close) {
       const line = el.querySelector('#pc-line'); const wait = el.querySelector('#pc-wait'); const copy = el.querySelector('#pc-copy');
-      let key;
+      let key = null;
+      const show = () => { if (key) line.textContent = SYSTEMS[on].line(key.token); };
+      for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => {
+        on = b.dataset.system;
+        for (const x of el.querySelectorAll('[data-system]')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+        el.querySelector('#pc-steps').innerHTML = steps(); el.querySelector('#pc-what').innerHTML = what(); show();
+      });
       try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); } catch (e) { line.textContent = e.message; return; }
-      const at = location.origin;
-      const text = `& ([scriptblock]::Create((irm '${at}/helper/galaxy.ps1'))) '${at}' '${key.token}'`;
-      line.textContent = text; copy.disabled = false;
+      show(); copy.disabled = false;
       copy.addEventListener('click', async () => {
         // (a page on plain http has no clipboard of its own: the line is selected and copied from where it stands)
-        let ok = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+        let ok = await navigator.clipboard?.writeText(line.textContent).then(() => true, () => false);
         if (!ok) { getSelection().selectAllChildren(line); ok = document.execCommand('copy'); }
         toast(ok ? 'Copied' : 'Press Ctrl+C to copy the selected line');
       });
@@ -193,7 +215,7 @@ function connectByPc(info, linked) {
     title: `Connect ${esc(info.label)}`,
     body: `<div class="stack"><p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>
       <p class="small" style="margin:0">${esc(info.notes)}</p>
-      <p class="small muted" style="margin:0">You need GOG Galaxy on a Windows PC. It takes about 2 minutes.</p>
+      <p class="small muted" style="margin:0">You need ${esc(info.need)}. It takes about ${info.minutes} minutes.</p>
       <p class="small" id="pc-problem" role="alert" style="margin:0;color:var(--bad)"></p>
       <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${capabilityTable(info)}</details></div>`,
     foot: '<button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn primary" id="pc-go">Continue</button>',
@@ -216,7 +238,7 @@ function connectByPc(info, linked) {
 async function listPcs(at, info, close) {
   let now; try { now = await api('/galaxy'); } catch { at.textContent = 'The list of your PCs could not be read.'; return; }
   const pcs = now.pcs.filter((x) => x.last_used_at);
-  const more = Object.entries(now.not_connected).map(([p, n]) => `<p class="small muted" style="margin:0">Galaxy on your PC also has ${plural(n, `${esc(plat(p).label)} game`)}. To count ${n === 1 ? 'it' : 'them'} too, connect ${esc(plat(p).label)} under Accounts.</p>`).join('');
+  const more = Object.entries(now.not_connected).map(([p, n]) => `<p class="small muted" style="margin:0">Your PC also has ${plural(n, `${esc(plat(p).label)} game`)}. To count ${n === 1 ? 'it' : 'them'} too, connect ${esc(plat(p).label)} under Accounts.</p>`).join('');
   at.innerHTML = `${pcs.map((x) => `<div class="row" style="gap:8px"><span class="grow"><b>${esc(x.name)}</b><br><span class="muted">Looked ${ago(x.last_used_at)}</span></span><button type="button" class="btn sm ghost danger" data-pc-off="${x.id}">Disconnect</button></div>`).join('')}
     <div><button type="button" class="btn sm" id="pc-add">${pcs.length ? 'Add another PC' : 'Set up your PC'}</button></div>${more}`;
   at.querySelector('#pc-add').addEventListener('click', () => { close(); pcSheet(info); });
@@ -572,7 +594,7 @@ export async function accounts(view, stale) {
     ${twice.map((g) => `<div class="card row wrap acc-twice" style="margin-bottom:14px"><div class="grow"><b>${esc(plat(g.platform).label)} account connected ${g.twins.length === 1 ? 'twice' : `${g.twins.length + 1} times`}</b><div class="small">${[g.keep, ...g.twins].map((id) => `“${esc(labels.get(id))}”`).join(' and ')} are the same account, so its hours count more than once.</div></div><button class="btn primary" data-join="${g.keep}">Join them…</button></div>`).join('')}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.helper ? 'From GOG Galaxy on your PC' : a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div>${a.profile && !a.name.includes(a.profile.name) && accs.some((x) => x.platform === a.platform && x.id !== a.id) ? `<div class="small muted">Signed in as ${esc(a.profile.name)}</div>` : ''}</div>
+        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.helper ? 'From your PC' : a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div>${a.profile && !a.name.includes(a.profile.name) && accs.some((x) => x.platform === a.platform && x.id !== a.id) ? `<div class="small muted">Signed in as ${esc(a.profile.name)}</div>` : ''}</div>
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}

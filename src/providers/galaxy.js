@@ -1,17 +1,18 @@
-// GOG and Epic, through GOG Galaxy on the player's own PC. Neither store lets another program ask it for
-// play time, but Galaxy keeps every game's minutes in a database of its own, Epic's too once Epic is
-// connected there. A small script on the PC (public/helper/galaxy.ps1) reads that database and sends the
-// names, minutes and last play of these two stores' games to POST /api/v1/galaxy/report. It never signs
-// in anywhere, and Galaxy's own sign-ins stay on the PC.
+// GOG and Epic, through what the player's own PC already keeps. Neither store lets another program ask it for
+// play time, but the launchers write it down: GOG Galaxy on Windows in a database (Epic's too, once Epic is
+// connected there), Heroic and Lutris on Linux in files of theirs. A small script on the PC
+// (public/helper/galaxy.ps1, launchers.py) reads that and sends the names, minutes and last play of these two
+// stores' games to POST /api/v1/galaxy/report. It never signs in anywhere, and the launchers' own sign-ins
+// stay on the PC.
 const store = (id, label, about, first) => ({
   id,
   label,
   group: 'store',
   fields: [],
-  need: 'GOG Galaxy on your Windows PC',
+  need: 'GOG Galaxy on Windows, or Heroic or Lutris on Linux or a Steam Deck',
   minutes: 2,
   about,
-  notes: `${first}A small helper on the PC reads GOG Galaxy’s own record every ten minutes while the PC is on, and sends only each game’s name, minutes and last play. It never signs in to ${label}.`,
+  notes: `${first}A small helper on the PC reads your launcher’s own record every ten minutes while the PC is on, and sends only each game’s name, minutes and last play. It never signs in to ${label}.`,
   push: true,
   helper: 'galaxy',
   profile: {
@@ -23,9 +24,9 @@ const store = (id, label, about, first) => ({
     },
   },
   capabilities: {
-    lifetime: 'minutes Galaxy counted for each game',
+    lifetime: 'minutes your launcher counted for each game',
     recent: null,
-    last_played: 'the last play Galaxy noted',
+    last_played: 'the last play your launcher noted',
     first_played: null,
     play_count: null,
     per_device: null,
@@ -34,9 +35,9 @@ const store = (id, label, about, first) => ({
     achievements: null,
     rate_limit: 'None (your own PC)',
     limitations: [
-      'Windows only.',
-      'Counts what GOG Galaxy counts. Play that Galaxy didn’t see is missing here too.',
-      ...(id === 'epic' ? ['Epic has to be connected inside GOG Galaxy: Settings, then Integrations.'] : []),
+      'Reads GOG Galaxy on Windows, and Heroic and Lutris on Linux. Not on a Mac.',
+      'Counts what your launcher counts. Play that it didn’t see is missing here too.',
+      ...(id === 'epic' ? ['On Windows, Epic has to be connected inside GOG Galaxy: Settings, then Integrations.'] : []),
     ],
   },
   async fetchLibrary() {
@@ -45,4 +46,4 @@ const store = (id, label, about, first) => ({
 });
 
 export const gog = store('gog', 'GOG', 'How long you played each GOG game, and when you last did.', '');
-export const epic = store('epic', 'Epic Games', 'How long you played each Epic game, and when you last did, as GOG Galaxy counted it.', 'Connect Epic inside GOG Galaxy first. ');
+export const epic = store('epic', 'Epic Games', 'How long you played each Epic game, and when you last did, as your launcher counted it.', 'On Windows, connect Epic inside GOG Galaxy first. ');

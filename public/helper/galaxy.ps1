@@ -157,6 +157,21 @@ function Write-Log([string]$Line) {
   [IO.File]::WriteAllText($LogFile, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $Line + "`r`n")
 }
 
+# The key, locked so only this Windows user can open it, and back. (By .NET itself: the commands for it are in a
+# module that Windows PowerShell can't load when PowerShell 7 started it.)
+function Convert-Key([string]$Text, [switch]$Back) {
+  $from = if ($Back) { [Convert]::FromBase64String($Text) } else { [Text.Encoding]::UTF8.GetBytes($Text) }
+  if ($OnWindows) {
+    foreach ($part in 'System.Security', 'System.Security.Cryptography.ProtectedData') {
+      if (-not ('Security.Cryptography.ProtectedData' -as [type])) { try { Add-Type -AssemblyName $part } catch { } }
+    }
+    $who = [Security.Cryptography.DataProtectionScope]::CurrentUser
+    $from = if ($Back) { [Security.Cryptography.ProtectedData]::Unprotect($from, $null, $who) } else { [Security.Cryptography.ProtectedData]::Protect($from, $null, $who) }
+  }
+  if ($Back) { return [Text.Encoding]::UTF8.GetString($from) }
+  return [Convert]::ToBase64String($from)
+}
+
 function Uninstall {
   if ($OnWindows) { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
   if (Test-Path -LiteralPath $Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force }
@@ -182,11 +197,11 @@ if ($Remove) {
 if ($Run) {
   try {
     $saved = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
-    $secret = (New-Object Management.Automation.PSCredential -ArgumentList 'x', (ConvertTo-SecureString $saved.key)).GetNetworkCredential().Password
+    $secret = Convert-Key $saved.key -Back
     $file = Find-Database $saved.database
     if (-not (Test-Path -LiteralPath $file)) { Write-Log 'GOG Galaxy is not on this PC any more.'; return }
     $sent = Send-Play $saved.server $secret (Read-Galaxy $file)
-    if ($sent.Status -eq 410 -and $sent.Answer.details.code -eq 'key_ended') { Uninstall; return }
+    if ($sent.Answer.details.code -eq 'key_ended') { Uninstall; return }
     if ($sent.Status -eq 200) { Write-Log 'Sent.' } else { Write-Log "Vestigo answered $($sent.Status): $($sent.Answer.error)" }
   } catch { try { Write-Log $_.Exception.Message } catch { } }
   return
@@ -204,7 +219,7 @@ try {
   Write-Host 'Reading your play time from GOG Galaxy...'
   $sent = Send-Play $Server $Key (Read-Galaxy $file)
   if ($sent.Status -ne 200 -or -not $sent.Answer.ok) {
-    if ($sent.Status -eq 410) { Write-Warning 'This line is not complete, or this PC was disconnected since. Make a new line in Vestigo, under Accounts.' }
+    if ($sent.Answer.details.code -eq 'key_ended') { Write-Warning 'This line is not complete, or this PC was disconnected since. Make a new line in Vestigo, under Accounts.' }
     elseif ($sent.Answer.error) { Write-Warning "Vestigo said: $($sent.Answer.error)" }
     else { Write-Warning "$Server answered, but not as Vestigo does (code $($sent.Status)). If a sign-in page stands in front of it, use its address at home." }
     return
@@ -212,7 +227,7 @@ try {
   [void](New-Item -ItemType Directory -Path $Folder -Force)
   $code = $MyInvocation.MyCommand.ScriptBlock
   [IO.File]::WriteAllText($Script, "$code", (New-Object Text.UTF8Encoding -ArgumentList $false))
-  $locked = ConvertTo-SecureString $Key -AsPlainText -Force | ConvertFrom-SecureString
+  $locked = Convert-Key $Key
   [IO.File]::WriteAllText($SettingsFile, (@{ server = $Server; key = $locked; database = $Database } | ConvertTo-Json))
   Write-Log 'Set up.'
   if ($OnWindows) { Install-Task }

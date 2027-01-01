@@ -12,7 +12,7 @@ export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays':
 const MCP_GUIDE = 'https://github.com/cmgfender/playtracker#connect-an-assistant-mcp';
 /** What an MCP key may do, by its scope (api/mcp.js). */
 export const MCP_SCOPES = { mcp: 'read', 'mcp-write': 'read and change' };
-/** The one address the key of a PC's GOG Galaxy helper opens. */
+/** The one address the key of a PC's GOG and Epic helper opens. */
 export const HELPER_PATH = '/api/v1/galaxy/report';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -111,11 +111,11 @@ export class Auth {
     return { id: Number(r.lastInsertRowid), token, scope: 'home' };
   }
 
-  // The key of the GOG Galaxy helper on a PC (api/routes/galaxy.js): it sends play time and can do and read
+  // The key of the GOG and Epic helper on a PC (api/routes/galaxy.js): it sends play time and can do and read
   // nothing else. Under a word of its own, as Home Assistant's is.
   createHelperToken(name) {
     const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
-    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'GOG Galaxy on a PC').slice(0, 80), `helper:${sha(token)}`, token.slice(0, 7), Date.now(), 'helper');
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'GOG and Epic helper on a PC').slice(0, 80), `helper:${sha(token)}`, token.slice(0, 7), Date.now(), 'helper');
     return { id: Number(r.lastInsertRowid), token, scope: 'helper' };
   }
 

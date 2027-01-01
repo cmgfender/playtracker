@@ -93,6 +93,10 @@ jobs:
         with:
           node-version: 26
       - run: node --test test/galaxy-helper-script.test.js
+      # (the line pasted into PowerShell 7 instead)
+      - run: node --test test/galaxy-helper-script.test.js
+        env:
+          VESTIGO_PWSH: pwsh
 
   # ESLint's recommended rules over every script, and TypeScript over the files marked // @ts-check.
   # Installed for the check only: the app itself has no dependencies.
