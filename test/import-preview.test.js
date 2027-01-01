@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { exactPlaytime } from '../public/playtext.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../public/chosenfile.js';
+import { appFile, gameTrackFiles, gogSelection, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../public/chosenfile.js';
 import { buildZip } from './suite/helpers/import-export-harness.js';
 
 // Use the actual Settings listeners. Control the order of the file read, the
@@ -34,10 +34,10 @@ function settings(send = async path => path.includes('?') ? preview() : report()
   };
   let sheet, destination;
   const bind = new Function('document','$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',
-    'appFile','gameTrackFiles','isPage','ofPage','readText','unzip','zipEntries','zipImporter',code);
+    'appFile','gameTrackFiles','gogSelection','isPage','ofPage','readText','unzip','zipEntries','zipImporter',code);
   bind(document, $, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
     exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; },
-    appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter);
+    appFile, gameTrackFiles, gogSelection, isPage, ofPage, readText, unzip, zipEntries, zipImporter);
   const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
   return {
     $, calls, edit, focused: () => document.activeElement, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
@@ -275,4 +275,101 @@ test('A slow preview leaves focus where the reader moved it',async () => {
   assert.match(ui.html(), /imp-apply/);
   assert.equal(ui.focused(),guide);
   assert.equal(ui.$('#imp-r').scrolled,undefined);
+});
+
+const gogFile = (path, value) => new File([typeof value==='string'?value:JSON.stringify(value)],path.split('/').at(-1));
+function heroicFiles() {
+  return [
+    ['heroic/store/timestamp.json',{101:{totalPlayed:135,lastPlayed:'2024-07-01T12:13:00Z',extra:'ignore'},202:{totalPlayed:95}}],
+    ['heroic/store_cache/gog_library.json',{games:[{title:'Hades',app_name:'101',runner:'gog',path:'ignore'}, {title:'Not played',app_name:'303'}]}],
+    ['heroic/store_cache/legendary_library.json',{games:[{title:'Portal',app_name:'202'}]}],
+    ['heroic/store/config.json',{personal:'ignore'}],
+  ].map(([path,value],i)=>{
+    const f=gogFile(path,value);
+    Object.defineProperty(f,'webkitRelativePath',{value:path});
+    if (i>1) f.arrayBuffer=()=>{ throw new Error('unrelated file was opened'); };
+    return f;
+  });
+}
+
+test('GOG-only picker sends two reduced Heroic files, reuses its preview and ignores unrelated files',async()=>{
+  const ui=settings(async path=>path.includes('dry_run')?{...preview(),store:'gog',preview_id:'demo',titles:['Hades']}:{...report(),store:'gog'});
+  const folder=ui.$('#imp-gog-folder');
+  folder.files=heroicFiles();
+  await folder.fire('change');
+  assert.match(ui.html(),/Hades/);
+  assert.equal(ui.calls.length,1);
+  assert.doesNotMatch(ui.calls[0].body,/Portal|ignore|Not played|config\.json/);
+  const payload=JSON.parse(ui.calls[0].body);
+  assert.equal(payload.store,'gog');
+  assert.equal(payload.files.length,2);
+  assert.deepEqual(Object.keys(JSON.parse(payload.files[1].text)),['101']);
+  await ui.apply();
+  assert.equal(ui.calls[1].body,ui.calls[0].body);
+  assert.match(ui.calls[1].path,/if_preview=demo/);
+  assert.match(ui.html(),/Imported GOG/);
+});
+
+test('GOG-only picker cannot apply a preview from a server missing the store filter',async()=>{
+  const ui=settings();
+  const input=ui.$('#imp-gog-file');
+  input.files=heroicFiles().slice(0,2);
+  await input.fire('change');
+  assert.match(ui.html(),/Update Vestigo/);
+  assert.doesNotMatch(ui.html(),/imp-apply/);
+});
+
+test('bad GOG selections never upload a random database or send the previous preview',async()=>{
+  const ui=settings();
+  await ui.paste(csv('Earlier'));
+  for(const name of ['unknown.db','pga.db-wal','lutris.json','gog_library.json']) {
+    const f=gogFile(name,'irrelevant');
+    const input=ui.$('#imp-gog-file');
+    input.files=[f];
+    await input.fire('change');
+    assert.doesNotMatch(ui.html(),/imp-apply/);
+    await ui.apply();
+  }
+  assert.equal(ui.calls.length,1);
+});
+
+test('GOG cancellation returns to its own picker and another selection wins a delayed Heroic read',async()=>{
+  const ui=settings(async()=>({...preview(),store:'gog',preview_id:'saved'}));
+  const input=ui.$('#imp-gog-file');
+  input.files=[gogFile('gameDB.csv','title,gameMins,platformList\nHades,100,GOG')];
+  await input.fire('change');
+  await ui.$('#imp-cancel').fire('click');
+  assert.equal(ui.focused(),input);
+  const gate=Promise.withResolvers();
+  input.files=heroicFiles().slice(0,2);
+  const read=input.files[0].arrayBuffer.bind(input.files[0]);
+  input.files[0].arrayBuffer=async()=>{await gate.promise;return read();};
+  const delayed=input.fire('change');
+  ui.edit('Another game');
+  gate.resolve();
+  await delayed;
+  assert.equal(ui.calls.length,1);
+});
+
+test('a shared GOG file lets me check both profiles and confirm only the one I chose',async()=>{
+  const profiles=[{key:'a',games:3,minutes:99,previous:true},{key:'b',games:1,minutes:10}];
+  const ui=settings(async (path,options)=>{
+    const {profile}=JSON.parse(options.body);
+    if (!profile) return {dry_run:true,store:'gog',profiles};
+    return path.includes('dry_run') ? {...preview(),store:'gog',preview_id:profile,titles:[profile==='a'?'Theirs':'Mine']} : {...report(),store:'gog'};
+  });
+  const input=ui.$('#imp-gog-file');
+  input.files=[gogFile('gameDB.csv','title,gameMins,platformList\nTest,99,GOG')];
+  await input.fire('change');
+  assert.match(ui.html(),/Last imported/);
+  assert.doesNotMatch(ui.html(),/imp-apply/);
+  await ui.$('#imp-profile-0').fire('click');
+  assert.match(ui.html(),/Theirs/);
+  ui.$('#imp-person').fire('click');
+  assert.doesNotMatch(ui.html(),/imp-apply/);
+  await ui.$('#imp-profile-1').fire('click');
+  assert.match(ui.html(),/Mine/);
+  await ui.apply();
+  assert.deepEqual(ui.calls.map(c=>JSON.parse(c.body).profile),[undefined,'a','b','b']);
+  assert.match(ui.calls.at(-1).path,/if_preview=b/);
 });
