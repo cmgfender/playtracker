@@ -12,7 +12,7 @@ import { newsSince, signInEnds } from './alerts.js';
 import { finishForecast, backlogReality } from './forecast.js';
 import { glance, widgetCover } from './glance.js';
 import { consoleKey, PLAYED_ON } from './playedon.js';
-import { computeStreaks, dailyTotals, dayKey, lifetime, memo, streakDays, unmemoized } from './stats.js';
+import { addDays, startOfDay, computeStreaks, dailyTotals, dayKey, lifetime, memo, streakDays, unmemoized } from './stats.js';
 import { finishedIn } from './statusdates.js';
 import { timerSince, timerState } from './timer.js';
 import { normalizeTitle } from './titles.js';
@@ -113,13 +113,13 @@ function figures(db, weekStartsOn, now) {
   const today = dayKey(now);
   return memo(db, `home-figures:${today}:${weekStartsOn}`, () => {
     const g = glance(db, { weekStartsOn, now });
-    const from = dayKey(now - 6 * DAY);
+    const from = dayKey(addDays(now, -6));
     const week = new Map(db.prepare('SELECT platform, SUM(minutes) m FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? AND day <= ? GROUP BY platform').all(from, today).map((r) => [r.platform, r.m]));
     const all = db.prepare('SELECT platform, SUM(playtime_min) m FROM entries WHERE excluded = 0 GROUP BY platform HAVING m > 0 ORDER BY m DESC').all();
     const b = backlogReality(db, { now });
     const next = upcomingReleases(db, now).releases.find((r) => !r.out);
-    const day0 = new Date(`${from}T00:00:00`).getTime();
-    const trophies = db.prepare(`SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0`).get(day0, day0 + 8 * DAY).n;
+    const day0 = startOfDay(addDays(now, -6));
+    const trophies = db.prepare(`SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ? AND e.excluded = 0`).get(day0, startOfDay(addDays(now, 1))).n;
     return {
       year_minutes: Math.round(g.year.minutes || 0), finished_this_year: g.year.finished, trophies_week: trophies,
       up_next: g.up_next ? { game_id: g.up_next.game_id, title: g.up_next.title, reason: g.up_next.reason, cover: g.up_next.cover } : null,
@@ -132,10 +132,14 @@ function figures(db, weekStartsOn, now) {
 
 /** The accounts and whether each still syncs, so a sign-in that ended is seen where you look. */
 function accounts(db) {
-  return db.prepare('SELECT id, platform, name, state, last_status, last_sync_at FROM accounts WHERE enabled = 1 ORDER BY id').all()
+  // Most providers have no sign-in expiry. Avoid copying their entire sync history into each snapshot.
+  const date = t => Number.isFinite(t) && t > 0 && t <= 8.64e15 ? iso(t) : null;
+  return db.prepare(`SELECT id, platform, name, last_status, last_sync_at,
+    CASE WHEN instr(state, 'refresh_expires_at') THEN state END AS state
+    FROM accounts WHERE enabled = 1 ORDER BY id`).all()
     .filter((a) => !providers[a.platform]?.push).map((a) => {
-      const ends = signInEnds({ state: parse(a.state) });
-      return { id: a.id, platform: label(a.platform), name: a.name, ok: a.last_status !== 'error', last_sync: a.last_sync_at ? iso(a.last_sync_at) : null, sign_in_ends: ends ? iso(ends) : null };
+      const ends = a.state ? signInEnds({ state: parse(a.state) }) : null;
+      return { id: a.id, platform: label(a.platform), name: a.name, ok: a.last_status !== 'error', last_sync: date(a.last_sync_at), sign_in_ends: date(ends) };
     });
 }
 
