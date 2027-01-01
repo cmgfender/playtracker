@@ -498,8 +498,20 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     res.matches++;
   };
   // the copies earlier imports of a GameTrack file made of a game, by the name its copies are filed under
-  const importedCopies = db.prepare('SELECT id, game_id, platform, playtime_min, baseline_min, excluded FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id');
-  const copiesOf = (game) => importedCopies.all(`import:${game.account.toLowerCase()}:${game.norm}`);
+  // (the copies' index starts with the platform, so a name alone would read every copy for each game: the names
+  // are read once, and again after the import has added its own)
+  const copyById = db.prepare('SELECT id, game_id, platform, playtime_min, baseline_min, excluded FROM entries WHERE id = ?');
+  const importedIds = new Map();
+  const readImported = () => {
+    importedIds.clear();
+    for (const e of db.prepare("SELECT id, ext_id FROM entries WHERE account_id IS NULL AND ext_id GLOB 'import:*' ORDER BY id").iterate()) {
+      if (!importedIds.has(e.ext_id)) importedIds.set(e.ext_id, []);
+      importedIds.get(e.ext_id).push(e.id);
+    }
+  };
+  readImported();
+  const copiesNamed = (account, norm) => (importedIds.get(`import:${account.toLowerCase()}:${norm}`) ?? []).map((id) => copyById.get(id));
+  const copiesOf = (game) => copiesNamed(game.account, game.norm);
   const copyOn = (copies, platform) => copies.find((e) => e.platform === platform) ?? copies.find((e) => familyOf(e.platform) === familyOf(platform));
   const setPlatform = db.prepare('UPDATE entries SET platform = ? WHERE id = ?');
   const entriesOf = db.prepare('SELECT id, platform, account_id, playtime_min, excluded FROM entries WHERE game_id = ?');
@@ -553,7 +565,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         const alike = same.filter((x) => number(x) === number(game)).indexOf(game);
         return `${ACCOUNT} ${number(game)}${alike ? ` ${alike + 1}` : ''}`;
       };
-      const free = same.filter((x) => !importedCopies.all(`import:${named(x).toLowerCase()}:${x.norm}`).length);
+      const free = same.filter((x) => !copiesNamed(named(x), x.norm).length);
       const first = (free.length ? free : same).reduce((a, x) => (x.hours > a.hours ? x : a));
       for (const x of same) if (x !== first) { x.second = true; x.account = named(x); }
       games.push(...games.splice(-same.length).sort((a, b) => a.second - b.second));
@@ -805,6 +817,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     reinferMany(db, anchoredIds, { settings });
     res.anchored_entries = anchoredIds.size;
     res.import = rows.length ? importRows(db, rows, { settings, now }) : null;
+    readImported();
     const keepIds = db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.titles', json(?)) WHERE id = ?");
     for (const p of pendingIds) {
       const e = copyOn(copiesOf(p.game), p.platform);
