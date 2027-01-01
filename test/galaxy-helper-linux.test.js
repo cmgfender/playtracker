@@ -68,13 +68,15 @@ describe('the helper for Heroic and Lutris', { skip: python ? false : 'needs Lin
     fs.mkdirSync(path.join(home, '.local/share/lutris'), { recursive: true });
     lutris = new DatabaseSync(path.join(home, '.local/share/lutris/pga.db'));
     lutris.exec(`CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, runner TEXT, playtime REAL, lastplayed INTEGER, service TEXT, service_id TEXT);
-      INSERT INTO games(name, playtime, lastplayed, service, service_id, slug, runner) SELECT *, lower(column1), 'wine' FROM (VALUES ('Fez', 1.5, ${Math.round(old / 1000)}, 'gog', '3'), ('Control', 0.5, ${Math.round(old / 1000)}, 'egs', 'Calluna'), ('Portal 2', 9, 1, 'steam', '620'), ('Diablo IV', 2, ${Math.round(old / 1000)}, 'battlenet', 'fen'), ('Battle.net', 9, 1, NULL, NULL), ('Unplayed', 0, NULL, 'gog', '4'));
+      INSERT INTO games(name, playtime, lastplayed, service, service_id, slug, runner) SELECT *, lower(column1), 'wine' FROM (VALUES ('Fez', 1.5, ${Math.round(old / 1000)}, 'gog', '3'), ('Fez', 0, NULL, 'gog', '3'), ('Control', 0.5, ${Math.round(old / 1000)}, 'egs', 'Calluna'), ('Portal 2', 9, 1, 'steam', '620'), ('Diablo IV', 2, ${Math.round(old / 1000)}, 'battlenet', 'fen'), ('Battle.net', 9, 1, NULL, NULL), ('Unplayed', 0, NULL, 'gog', '4'));
       INSERT INTO games(name, slug, playtime, lastplayed, runner) VALUES ('Mario Kart', 'mk', 9, 1, 'dolphin')`);
     const r = await setUp();
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /from Heroic, Lutris and Prism Launcher[\s\S]*GOG: 2 played games\s+Epic: 1 played games\s+Other PC games: 4 played games[\s\S]*Done\./);
     assert.deepEqual(games(), [['Control', 'epic', 330], ['Fez', 'gog', 90], ['Pokémon™ “Ōkami” 日本', 'gog', 600], ['A demo', 'pcgames', 80], ['Amazon game', 'pcgames', 70], ['Diablo IV', 'pcgames', 120], ['Minecraft: Java Edition', 'pcgames', 180]]);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play'").get().n, 0, 'history, not play today');
+    assert.equal(db.prepare("SELECT last_played_at FROM entries WHERE title='Fez'").get().last_played_at, Math.round(old / 1000) * 1000);
+    assert.equal(fs.statSync(folder()).mode & 0o777, 0o700);
     assert.match(db.prepare("SELECT name FROM api_tokens WHERE scope = 'helper'").get().name, /^Heroic, Lutris and Prism Launcher on ./);
     assert.equal(fs.statSync(path.join(folder(), 'settings.json')).mode & 0o777, 0o600, 'only this user reads the key');
     assert.equal(fs.readFileSync(path.join(folder(), 'launchers.py'), 'utf8'), code);
@@ -90,6 +92,24 @@ describe('the helper for Heroic and Lutris', { skip: python ? false : 'needs Lin
     assert.equal(games().reduce((a, g) => a + g[2], 0), 1020 + 450);
     times({ 1: [660, Date.now() - 30_000] }); await look();
     assert.equal(games().find((g) => g[2] === 660)?.[1], 'gog');
+  });
+  test('local pause survives later runs, changes sharing without reinstalling and wins over server resume', async () => {
+    const option = arg => run(['-I', path.join(folder(), 'launchers.py'), arg]);
+    const pc = async () => (await api('GET', '/galaxy')).pcs.find(x => x.last_used_at);
+    const first = await pc();
+    assert.equal((await option('--pause')).code, 0);
+    assert.equal((await option('--share=galaxy')).code, 0);
+    assert.notEqual((await option('--share=live')).code, 0);
+    await look(); assert.equal((await pc()).last_used_at, first.last_used_at);
+    const toggle = paused => api('POST', '/galaxy/pcs/' + first.id + '/pause', { paused });
+    await toggle(true); await option('--resume'); await look();
+    assert.match(last(), /Paused in Vestigo/);
+    await option('--pause'); await toggle(false); await look();
+    assert.match(last(), /Paused in Vestigo/);
+    await option('--resume'); await look(); await look();
+    assert.deepEqual((await pc()).share, ['galaxy']);
+    await option('--share=galaxy,pcgames'); await look();
+    assert.deepEqual((await pc()).share, ['galaxy', 'pcgames']);
   });
   test('somebody on the network can not read the key, send it away or make it remove itself', async () => {
     const f = path.join(folder(), 'settings.json'); const real = fs.readFileSync(f, 'utf8'); const heard = []; let answer;

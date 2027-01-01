@@ -12,7 +12,7 @@ const store = (id, label, about, first) => ({
   need: 'GOG Galaxy on Windows, or Heroic or Lutris on Linux or a Steam Deck',
   minutes: 2,
   about,
-  notes: `${first}Vestigo PC Game Tool reads your launcher’s own record while the PC is on, and sends only each game’s name, minutes and last play. It never signs in to ${label}.`,
+  notes: `${first}Vestigo PC Game Tool can sync GOG and Epic together every ten minutes. You choose what to share before setup. It doesn’t need your ${label} password or check running games by default.`,
   push: true,
   helper: 'galaxy',
   profile: {
@@ -56,8 +56,8 @@ export const pcgames = {
   fields: [],
   need: 'Windows, or Lutris, Heroic or Prism Launcher on Linux or a Steam Deck',
   minutes: 2,
-  about: 'Games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft: Java Edition, other launchers, and games from no store. On Windows, Steam and Xbox games get their exact start and end too.',
-  notes: 'Vestigo PC Game Tool, a small program on the PC, notices when one of your games is running and sends its name, and when it started and ended. Nothing else on the PC is sent, and it signs in nowhere.',
+  about: 'Games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft: Java Edition, other launchers, and games from no store. On Windows you can also time Steam and Xbox games.',
+  notes: 'On Windows, Vestigo PC Game Tool checks running programs locally to time recognized games. You choose whether to show live play. On Linux and Steam Deck it reads launcher records. No store password needed.',
   push: true,
   helper: 'galaxy',
   profile: {

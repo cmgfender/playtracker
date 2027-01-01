@@ -22,7 +22,7 @@ const until = async (what, yes, seconds = 60) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) { const v = await yes(); if (v) return v; }
   assert.fail(`${what}: not within ${seconds} seconds. ${said()}`);
 };
-let home; const said = () => { try { return ['last-run.txt', 'state.txt', 'last-sent.json'].map((f) => fs.readFileSync(path.join(home, f), 'utf8')).join('\n'); } catch (e) { return e.message; } };
+let home; const said = () => { try { return ['last-run.txt', 'state.txt'].map((f) => fs.readFileSync(path.join(home, f), 'utf8')).join('\n'); } catch (e) { return e.message; } };
 
 const run = (file, args, more = {}) => new Promise((done) => {
   const p = spawn(file, args, { windowsHide: true, ...more }); let out = '';
@@ -33,7 +33,7 @@ const ps = (line, shell = 'powershell.exe') => run(shell, ['-NoProfile', '-Execu
 describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
   let app; let db; let base; let front; let api; let token; let galaxy; let root; const seen = []; const started = []; let mode = 'pass';
   const exe = () => path.join(home, 'VestigoPCGameTool.exe');
-  let sums; const line = (key, folder) => PC_LINE.windows({ at: base, key, sums, folder });
+  let sums; const line = (key, folder) => PC_LINE.windows({ at: base, key, sums, folder, share: 'galaxy,pcgames,live,stores,folders' });
   const pids = async () => (await ps("(Get-Process VestigoPCGameTool -ErrorAction SilentlyContinue).Id -join ','")).split(',').filter(Boolean).map(Number);
   const stopHelper = async () => { await ps("Stop-ScheduledTask 'Vestigo PC Game Tool'"); await until('it stops', async () => !(await pids()).length); };
   // (Windows leaves a start out while it still counts the one just stopped as running)
@@ -121,6 +121,22 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.match(await ps(line('')), /Copy the whole line/);
     assert.match(await ps(PC_LINE.windows({ at: base, key: token, sums: { windows: '0'.repeat(64) } })), /not the script/);
     assert.ok(!fs.existsSync(home)); assert.deepEqual(await pids(), []);
+  });
+
+  test('Galaxy-only starts without game detection, a real PC name or a report dump', async () => {
+    seen.length = 0;
+    const out = await ps(PC_LINE.windows({ at: base, key: token, sums, share: 'galaxy' }));
+    assert.match(out, /Done\./, out);
+    await until('it runs', async () => (await pids()).length === 1);
+    const reports = seen.filter(x => x.auth).map(x => JSON.parse(x.body));
+    assert.ok(reports.length > 0);
+    for (const r of reports) {
+      assert.equal(r.pc, 'Windows PC');
+      assert.equal(r.share, 'galaxy');
+      assert.ok(!r.watch);
+    }
+    assert.ok(!fs.existsSync(path.join(home, 'last-sent.json')));
+    await stopHelper();
   });
 
   for (const shell of ['pwsh.exe', 'powershell.exe']) test(`one line sets it up, from ${shell}`, async () => {

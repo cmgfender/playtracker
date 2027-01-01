@@ -168,6 +168,80 @@ describe('PC games', () => {
     await say(watch([g('folder', 'Hades', T + 10_000, T + HOUR - 10_000)]));
     assert.equal(games().reduce((n, x) => n + x[2], 0), 60, `${pc} ${JSON.stringify(games())}`);
   });
+  test('another Galaxy user in a combined report cannot add PC minutes or change live play', async () => {
+    await connect('pcgames','gog'); key = await pcKey();
+    await say({ ...galaxy([['gog_1','Fez',100,T]]), ...watch() });
+    const fresh = await api('POST','/galaxy/keys',{});
+    const second = galaxy([['gog_2','Theirs',200,T]]);
+    for (const table of ['times','played','names']) for (const row of second[table]) row.user='2';
+    const mixed = { ...second, ...watch([g('ea','Their game',T,T+HOUR)], [g('riot','Still playing',Date.now()-MIN)]) };
+    const res = await sendPc(base,fresh.token,mixed);
+    assert.equal(res.status,409);
+    assert.equal(res.body.details.code,'other_person');
+    assert.deepEqual(games(),[['Fez','gog',100]]);
+    assert.deepEqual(await nowPlaying(),[]);
+    assert.deepEqual(plays(),[]);
+    const pcs = (await api('GET','/galaxy')).pcs;
+    assert.equal(pcs.find(p=>p.id===fresh.id).last_used_at,null);
+  });
+
+  test('a first rejected report cannot show a connected PC because a different PC already synced', async () => {
+    await connect('pcgames'); key = await pcKey();
+    await say(watch());
+    const fresh = await api('POST','/galaxy/keys',{});
+    const res = await sendPc(base,fresh.token,{ watch:{ sessions: 'invalid' } });
+    assert.equal(res.status,400);
+    const pcs = async () => (await api('GET','/galaxy')).pcs.find(p=>p.id===fresh.id);
+    assert.equal((await pcs()).last_used_at,null);
+    await say(watch(),fresh.token);
+    assert.ok((await pcs()).last_used_at);
+  });
+  test('launcher-only reports leave the other accounts alone and show sharing choices for just this PC', async () => {
+    await connect('pcgames','gog','epic'); key = await pcKey();
+    await say({ pc:'Linux PC', share:'galaxy', from:['Lutris'], games:[
+      {key:'gog_8',title:'Fez',minutes:36}, {key:'pcgames_lutris:other',title:'Other game',minutes:20},
+    ] });
+    assert.deepEqual(games(),[['Fez','gog',36]]);
+    const state = await api('GET','/galaxy');
+    assert.deepEqual(state.pcs[0].share,['galaxy']);
+    assert.equal(state.accounts.find(a=>a.platform==='pcgames').last_sync_at,null);
+    assert.deepEqual(Object.keys(state.pcs[0]).sort(),['created_at','id','last_used_at','name','share']);
+    const next = await pcKey();
+    await say({ pc:'Windows PC', share:'pcgames', ...watch() },next);
+    assert.deepEqual((await api('GET','/galaxy')).pcs.map(p=>p.share),[['galaxy'],['pcgames']]);
+  });
+
+  test('pause blocks library, live and session writes only for that PC, including status-only requests', async () => {
+    await connect('gog', 'pcgames');
+    const a = await api('POST', '/galaxy/keys', {}); key = a.token;
+    const other = await pcKey();
+    const route = '/galaxy/pcs/' + a.id + '/pause';
+    const report = { share: 'galaxy,pcgames,live', ...watch([], [g('riot', 'First', Date.now() - MIN)]) };
+    await say(report);
+    await say({ ...report, ...watch([], [g('ea', 'Second', Date.now() - MIN)]) }, other);
+    assert.equal((await nowPlaying()).length, 2);
+    assert.ok((await api('POST', route, { paused: 'false' })).error);
+    assert.deepEqual(await api('POST', route, { paused: true }), { ok: true, paused: true });
+    const blocked = await api('GET', '/galaxy');
+    assert.equal(blocked.pcs[0].paused, true);
+    assert.equal(blocked.pcs[1].paused, undefined);
+    assert.deepEqual((await nowPlaying()).map(x => x[0]), ['Second']);
+    const more = { ...report, ...galaxy([['gog_1', 'Fez', 60, T]]), ...watch([g('ea', 'Private', T, T + HOUR)]) };
+    assert.equal((await say(more)).pc_paused, true);
+    assert.equal((await say({ check: true })).pc_paused, true);
+    assert.equal((await api('GET', '/galaxy')).pcs[0].last_used_at, blocked.pcs[0].last_used_at);
+    assert.deepEqual(games(), []);
+    await say(watch([g('ea', 'Public', T, T + HOUR)]), other);
+    assert.deepEqual(games(), [['Public', 'pcgames', 60]]);
+    await api('POST', route, { paused: false });
+    assert.equal((await say({ check: true })).pc_paused, false);
+    await say(more);
+    assert.ok(games().some(x => x[0] === 'Fez'));
+    await api('DELETE', '/tokens/' + a.id);
+    assert.ok((await api('POST', route, { paused: true })).error);
+    assert.equal((await sendPc(base, key, { check: true })).status, 410);
+  });
+
   test('odd messages are read or refused, never a fault', async () => {
     await connect('pcgames'); key = await pcKey();
     const bad = [null, 1, [], 'x', {}, { store: '__proto__', title: 'x', start: T, end: T + HOUR }, { store: 'toString', title: 'x', start: T, end: T + HOUR }, { store: 'ea', title: '  ', start: T, end: T + HOUR }, { store: 'ea', title: {}, start: T, end: T + HOUR },
