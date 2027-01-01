@@ -90,7 +90,7 @@ Connect as many accounts as you like, and each syncs on its own ([what each one 
 - **Consoles and stores:** Steam, Xbox, PlayStation and Nintendo Switch.
 - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo (MiSTer and handhelds) and muOS handhelds.
 - **Single games:** Lichess, Lishogi, Chess.com, Online-Go, TETR.IO, Guild Wars 2, and rhythm games through Tachi. Destiny adds its own numbers, without hours.
-- **PC games from other stores:** itch.io, GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
+- **PC games from other stores:** GOG and Epic (through GOG Galaxy on Windows, or Heroic and Lutris on Linux and Steam Deck), itch.io, GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
 - **Anything else:** a **custom account** you push totals to over the API.
 - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two accounts have is one page with the sum.
 - **Imports:** bring in what other apps know, from Playnite, GOG Galaxy, RetroArch, Batocera, LaunchBox, Heroic, Lutris, HowLongToBeat, GameTrack, Call of Duty, World of Warcraft and more, or from any spreadsheet. A preview shows the hours before anything is saved ([the full list](#importing-history)).
@@ -539,7 +539,7 @@ Old play is history. It never lands on today, and it never changes your streak. 
 
 Four that take a little preparation:
 
-- **GOG Galaxy.** Exit Galaxy, then choose `galaxy-2.0.db` in `C:\ProgramData\GOG.com\Galaxy\storage`. Games from Epic and other stores you connected to Galaxy come in too.
+- **GOG Galaxy.** Exit Galaxy, then choose `galaxy-2.0.db` in `C:\ProgramData\GOG.com\Galaxy\storage`. Games from Epic and other stores you connected to Galaxy come in too. To have GOG and Epic follow along by themselves instead, connect them under **Accounts**.
 - **Call of Duty and Overwatch.** Ask [Activision](https://support.activision.com/privacy) or [Blizzard](https://www.blizzard.com/en-us/privacy) for your data, wait for their message, and choose the file they send. Overwatch's page has to be in English.
 - **World of Warcraft.** Install an add-on that saves your time played, such as Broker Played Time. Log in with each character once, close the game, and choose the `_retail_` or `_classic_` folder.
 - **GameTrack.** Import its export ZIP for your full history. Then type your username in **Settings › GameTrack**, and what you finish or rate there follows within about an hour. Your GameTrack profile has to be public.
@@ -869,7 +869,8 @@ Each game then shows what an hour of it cost, and Insights compares them. Set th
 | **Genre, Length and Released are missing** | They come from IGDB. [Set it up](#game-metadata-from-igdb-optional), then give matching some time. |
 | **No "What the game counted" card** | The game keeps no numbers, or its platform doesn't share them, or it is turned off in **What to show**. |
 | **Something disappeared from every page** | Look in **Settings › What to show**. Hidden games are in **Library › More › Include hidden**. |
-| **My GOG file is refused** | Exit Galaxy first. A database over 64 MB is too large: use the export script instead. |
+| **My GOG file is refused** | Exit Galaxy first. A database over 64 MB is too large: connect GOG under **Accounts** instead, or use the export script. |
+| **GOG or Epic stopped updating** | The PC has to be on. What its last look found is in `%LOCALAPPDATA%\Vestigo\galaxy-helper\last-run.txt` on Windows, and in `~/.local/share/vestigo/launcher-helper/last-run.txt` on Linux. If Vestigo moved to another address, open the account, disconnect the PC and set it up again. |
 | **My Overwatch file isn't recognized** | The page has to be in English. Ask Blizzard for it again with your account set to English. |
 | **My assistant can't connect** | Check that the address ends in `/mcp`, and use an **MCP key**: other tokens don't work there. An assistant on a website also needs an `https` address it can reach. |
 | **A 403 at my own domain name** | Without a password, Vestigo only answers to local names. Set a password, or list the name in `VESTIGO_ALLOWED_HOSTS`. |
@@ -927,6 +928,8 @@ Each game then shows what an hour of it cost, and Insights compares them. Set th
 | **RomM** | Your server's address and a client API token (RomM's menu → Client API Tokens) with `me.read`, `roms.read`, `roms.user.read` and `devices.read` | For retro games played through your own [RomM](https://github.com/rommapp/romm) server. Reads every play session with its real start and end, the console, covers and what you are playing now. |
 | **GameVault** | Your server's address and your username and password there | For DRM-free PC games started from the [GameVault](https://gamevau.lt) app. Reads time played, last played and covers. Vestigo signs out after each check. |
 | **itch.io** | An API key from your [itch.io settings](https://itch.io/user/settings/api-keys) | Games started from the [itch app](https://itch.io/app): time played and last played. Play in the browser or outside the app is not timed. A free game is found when it is in one of your collections. From a server only, not the iPhone app. |
+| **GOG** | [GOG Galaxy](https://www.gog.com/galaxy) on Windows, or [Heroic](https://heroicgameslauncher.com) or [Lutris](https://lutris.net) on Linux or a Steam Deck, and one line to paste there | Time played and last played of every GOG game your launcher counted. A small helper on the PC reads the launcher's own record every ten minutes while the PC is on. It never signs in to GOG. From a server only, not the iPhone app. |
+| **Epic Games** | The same. On Windows, Epic has to be connected inside Galaxy (**Settings › Integrations**) | Time played and last played of your Epic games, as your launcher counted them. One helper sends both. From a server only, not the iPhone app. |
 | **Lichess** | Your username | All your chess on [lichess.org](https://lichess.org) as one game: total time playing, your last game and whether you are in one now. No key or password: it is on your public profile. |
 | **Chess.com** | Your username | Every live game on [Chess.com](https://www.chess.com), with its real start and end, as one game. No key or password. Daily games are left out. Vestigo is not affiliated with Chess.com. |
 | **Online-Go** | Your username | Every live game of Go on [Online-Go.com](https://online-go.com), with its real start and end, as one game. No key or password. Correspondence games are left out. |
@@ -1104,7 +1107,7 @@ JSON can include individual sessions, which are tracked as real sessions:
 Totals not covered by sessions are filed as history and dated from those columns. Re-importing the same file is safe: it is idempotent. If the same games are also on a synced account, the **Duplicates** page flags them so they aren't counted twice.
 
 Other sources, also under **Settings › Import**:
-- **RetroArch, Batocera, ES-DE, LaunchBox and Heroic:** choose the folder the app keeps its play time in. Vestigo reads each game's hours, last play and console, and leaves out games you never played. Heroic's folder must include `store` and `store_cache`.
+- **RetroArch, Batocera, ES-DE, LaunchBox and Heroic:** choose the folder the app keeps its play time in. Vestigo reads each game's hours, last play and console, and leaves out games you never played. Heroic's folder must include `store` and `store_cache`. To have its GOG and Epic games follow along by themselves instead, connect them under **Accounts**.
 - **Lutris, Cemu, Prism Launcher and MultiMC:** choose the output of `lutris -lj`, Cemu's `settings.xml` or the launcher's `instances` folder. Minecraft instances are added up as one game.
 - **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports, with every session the console logged. If several people play on the console, only the one who played most is included.
 - **PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu:** choose the emulator's data folder. Each keeps one total per game. All but OpenEmu keep it by the number on the disc, so the name comes from the emulator's own game list or from your saves, and a game with no name in either is left out and listed.
@@ -1380,7 +1383,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi, Tachi and itch.io clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi, Tachi and itch.io clients, and GOG and Epic, which a helper on the PC (`public/helper/galaxy.ps1` on Windows, `launchers.py` on Linux) reports.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
@@ -1425,7 +1428,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **What about Epic, GOG, emulators and older consoles?**
-Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy (Epic too, once connected there), Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
+Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. GOG and Epic come in through GOG Galaxy on your Windows PC, or Heroic and Lutris on Linux. Other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy, Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
 Yes. Vestigo is in the HACS store: search for it there, or [open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration). Download it, restart Home Assistant and add Vestigo under **Settings › Devices & services**, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.

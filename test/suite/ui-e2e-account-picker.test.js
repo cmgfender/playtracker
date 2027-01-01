@@ -22,7 +22,7 @@ describe('Vestigo web UI, choosing an account to connect', { skip: skipReason ||
       const shown = await list.locator('[data-p]').evaluateAll((all) => all.map((b) => b.dataset.p));
       assert.deepEqual(shown.slice(0, 4), ['steam', 'xbox', 'psn', 'nintendo']);
       const { platforms } = await S.ok('/platforms').then((x) => (Array.isArray(x) ? { platforms: x } : x));
-      assert.deepEqual([...shown].sort(), platforms.filter((p) => !p.push).map((p) => p.id).sort());
+      assert.deepEqual([...shown].sort(), platforms.filter((p) => !p.push || p.helper).map((p) => p.id).sort());
       const own = list.locator('.plat-own [data-p="romm"]');
       assert.equal(await own.isVisible(), false);
       await list.locator('.plat-own summary').click();
