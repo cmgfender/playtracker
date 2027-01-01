@@ -30,9 +30,10 @@ export function pcProgram(t) {
 // may contradict the player we requested. Older replies may omit both.
 function otherPlayer(obj, xuid) {
   if (xuid == null) return false;
-  const player = obj.xuid ?? obj.Xuid ?? obj.XUID;
-  const grouped = String(obj.arrangebyfield ?? '').toLowerCase() === 'xuid' ? obj.arrangebyfieldid : null;
-  return (player != null && String(player) !== String(xuid)) || (grouped != null && String(grouped) !== String(xuid));
+  const different = value => value != null && String(value) !== String(xuid);
+  if (different(obj.xuid) || different(obj.Xuid) || different(obj.XUID)) return true;
+  const byPlayer = [obj.arrangebyfield,obj.arrangeByField,obj.ArrangeByField].some(field => String(field).toLowerCase() === 'xuid');
+  return byPlayer && [obj.arrangebyfieldid,obj.arrangeByFieldId,obj.arrangeByFieldID,obj.ArrangeByFieldId].some(different);
 }
 
 /** Is this a reply with a list of stats (empty or not), and not an empty or error answer in its place? */

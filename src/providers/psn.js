@@ -289,7 +289,7 @@ export const psn = {
       }
     };
     const items = [];
-    const seen = new Set();
+    const seen = new Map();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
     let expected, offset = 0;
     for (let page = 0; page < 1000; page++) {
@@ -306,8 +306,13 @@ export const psn = {
         if (typeof t?.titleId !== 'string' || !t.titleId.trim()) throw incomplete();
         // A title can move between requests. An overlapping page may
         // still provide every title, but no title can be counted twice.
-        if (seen.has(t.titleId)) continue;
-        seen.add(t.titleId);
+        const previous = seen.get(t.titleId);
+        if (previous) {
+          // Do not add two lifetime readings together. A later page can
+          // still supply a duration that the first page could not give.
+          if (previous.playtimeMin == null) previous.playtimeMin = parseDuration(t.playDuration, null);
+          continue;
+        }
         items.push({
           extId: t.titleId,
           title: t.name || t.concept?.name || t.titleId,
@@ -320,6 +325,7 @@ export const psn = {
           groupKey: t.concept?.id ? `psn-concept:${t.concept.id}` : null,
           meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });
+        seen.set(t.titleId,items.at(-1));
       }
       if (offset && seen.size === before && data.titles.length) throw incomplete();
       if (data.nextOffset == null) {

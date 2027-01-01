@@ -9,6 +9,14 @@ const PERSONA = ['Offline', 'Online', 'Busy', 'Away', 'Snooze', 'Looking to trad
 const API = 'https://api.steampowered.com';
 const STORE = 'https://store.steampowered.com/api';
 
+function recentMinutes(game) {
+  // Steam omits the counter when the game has no recent play. If it sent a
+  // broken value instead, the two-week cutoff cannot be used to date the gap.
+  if (!Object.hasOwn(game, 'playtime_2weeks')) return 0;
+  const minutes = minutesValue(game.playtime_2weeks);
+  return Number.isFinite(minutes) ? minutes : null;
+}
+
 function playedAt(seconds) {
   if (typeof seconds !== 'number' && !(typeof seconds === 'string' && /^\d+$/.test(seconds))) return null;
   const value=Number(seconds);
@@ -215,7 +223,7 @@ export const steam = {
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
       playtimeMin: minutesValue(g.playtime_forever),
-      recentMin: minutesValue(g.playtime_2weeks) || 0,
+      recentMin: recentMinutes(g),
       recentWindowDays: 14,
       // games last played before Steam kept the date report 1 Jan 1970 + a day: no date
       lastPlayedAt: playedAt(g.rtime_last_played),

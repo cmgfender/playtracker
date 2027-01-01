@@ -182,7 +182,13 @@ export function parsePlayHistory(data, now = Date.now()) {
       }
       recent.set(id, (recent.get(id) || 0) + min);
       if (on != null && min > 0) days.set(id, [...(days.get(id) || []), on]);
-      if (bare && min > 0) perDay.set(id, [...(perDay.get(id) || []), { day: bare, minutes: min }]);
+      if (bare) {
+        // Gap placement consumes one row per played day, even when two
+        // consoles contributed or Nintendo revised a subtotal on that day.
+        if (!perDay.has(id)) perDay.set(id,new Map());
+        const totals = perDay.get(id);
+        totals.set(bare,(totals.get(bare) || 0) + min);
+      }
     }
   }
   const out = new Map();
@@ -223,7 +229,10 @@ export function parsePlayHistory(data, now = Date.now()) {
   // not placed day by day; history spreads their total over the window.)
   const EARLIEST = 14 * 3_600_000;
   for (const it of out.values()) {
-    if (perDay.has(it.extId)) { it.recentByDay = perDay.get(it.extId); it.recentFrom = listedFrom; }
+    if (perDay.has(it.extId)) {
+      it.recentByDay = Array.from(perDay.get(it.extId), ([day,minutes]) => ({day,minutes})).sort((a,b)=>a.day.localeCompare(b.day));
+      it.recentFrom = listedFrom;
+    }
     const on = days.get(it.extId);
     if (!on?.length) continue;
     const first = Math.min(...on) - EARLIEST; const last = Math.max(...on) - EARLIEST;
