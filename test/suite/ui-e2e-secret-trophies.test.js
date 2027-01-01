@@ -39,9 +39,10 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   assert.equal(await card.locator('.sc-clue').count(),0);
   const theme = name => page.locator(`[data-sc-theme="${name}"]`);
   assert.equal(await page.locator('[data-sc-theme]').count(),21);
-  for (const [name,n] of [['Clock',23],['Stopwatch',24],['Rituals',22],['Credits',25],['100%',21],['Variety',19],['Wordplay',20],['Title pairs',30],['Calendar',27],['Expert',38],
+  const expected = [['Clock',23],['Stopwatch',26],['Rituals',22],['Credits',25],['100%',21],['Variety',19],['Wordplay',21],['Title pairs',30],['Calendar',27],['Expert',38],
     ['Sagas',60],['Unlocks',50],['Perfect timing',40],['Scavenger hunts',25],['Release dates',20],['Hardware',15],
-    ['Crossovers',34],['Treasure maps',30],['Strange dates',30],['Dares',24],['Devotion',23]]) {
+    ['Crossovers',34],['Treasure maps',30],['Strange dates',30],['Dares',24],['Devotion',23]];
+  for (const [name,n] of expected) {
     await theme(name).click();
     assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),1);
     assert.equal(await theme(name).locator('circle').count(),n);
@@ -64,20 +65,28 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   assert.match(await page.locator('[data-sc-said][role=status]').textContent(),/no Legendary Calendar cards/);
   await page.locator('[data-sc-rarity=legendary]').click();
   await theme('Calendar').click();
+  const total = expected.reduce((sum, [,n]) => sum+n, 0);
+  assert.equal(total,603);
+  const hands = Math.ceil(total / 6);
   const seen = new Set();
-  for (let i=0; i<100; i++) {
+  for (let i=0; i<hands; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 99) {
+    assert.equal(seen.size, Math.min(total, (i+1)*6), 'shuffle reveals every unseen clue before repeating one');
+    if (i+1 < hands) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,600);
+  assert.equal(seen.size,total);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<99; i++) await more.click();
-  assert.equal(await cards.count(),600);
+  for (let i=1; i<hands; i++) {
+    if (i === hands-1) assert.match(await more.innerText(),new RegExp('Show '+(total-(hands-1)*6)+' more'));
+    await more.click();
+  }
+  assert.equal(await cards.count(),total);
+  assert.equal(await cards.evaluateAll(list => new Set(list.map(c => c.dataset.card)).size),total);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();

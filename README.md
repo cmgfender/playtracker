@@ -141,7 +141,7 @@ A card on Today, and the `P` key. It picks from your library for the time you ha
 - **Achievements** are the ones from your platforms: names, icons, rarity, gamerscore and trophy grades from Steam, Xbox, PlayStation and RetroAchievements, with progress and 100% or platinum per game. Each unlock is shown in the session it happened in, and stats show unlocks over time, the rarest ones and the games closest to 100%.
 - **Progress on locked ones:** where Xbox counts towards an achievement, you see how far along you are (37 of 50), and the three closest to unlocking come first. Only Xbox One and newer games say this.
 - **Trophy case** holds Vestigo's own awards for your career: hours in all, by year and by platform; games played and beaten, platforms, decades of releases, old games and launch days; genres; series ("100 hours in the Hades series"); achievements, completions and platinums; and habits such as streaks, big days and coming back to a game after years. History from before tracking counts: a trophy it carries is dated "around March 2015" or "in 2015", tracked play and unlocks to the day.
-- **Secret trophies:** 600 hidden cards for coincidences and comebacks in your play ([tutorial](#19-hunt-trophies-and-secret-trophies)).
+- **Secret trophies:** 603 hidden cards for coincidences and comebacks in your play ([tutorial](#19-hunt-trophies-and-secret-trophies)).
 
 ### Stats and charts
 
@@ -757,7 +757,7 @@ In the iPhone or iPad app, paste the invitation link on the unlock screen.
 - **Everything there is to win** lists the kinds you haven't started yet.
 - **Every trophy, year by year** has a search box and a bar for each year.
 
-**Secret trophies** are 600 hidden cards. Each rewards something unusual in your play: a date, a time of day, a comeback, two games whose names go together.
+**Secret trophies** are 603 hidden cards. Each rewards something unusual in your play: a date, a time of day, a comeback, two games whose names go together.
 
 1. Open **Secret trophies** from the Trophy case. Each of the 21 themes is a constellation, and a star lights up when you find its card.
 2. Press a theme or a rarity to see only its cards. **Turn over** a card for a riddle.

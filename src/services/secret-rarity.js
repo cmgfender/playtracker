@@ -31,7 +31,7 @@ const cards = {
     mParty mChess mPhoto mCrime mFire mCount mMythic mWrongWay xSecret xFishing xTogether xRanked xBoss xCatsDogs xChef xRound xTheEnd
     dWrong dTwin kAdvert kFives pSprint cRun shoes firstLast bigLittle spacetime heartSoul lostFound mMagic mToybox mCold mMaterials mTruth mFarm teaTime rushHour lateLaugh treesDay highTide remember bookDay sdKeyboard gVaults gBarcode gBricks gWhole gMascots gCastle xCasino xCamera xDragons xMusic xMulti xRobots xAliens`,
   rare: `leap year staircase lost wish curfew leet launch zero nines sunrise steps long metronome fade twice bells
-    fortnight fridayNight flame round oldNew rally chairs punctuation palindrome breath missing dominoes
+    stationBreak partySpell fortnight fridayNight flame round oldNew rally chairs punctuation palindrome breath missing dominoes
     thaw check compass potion contrast balance frontier novel karma wanted continue pets afterlife
     seven birthday yearbook photo newToy firstCredits survivor thirty encore hundred decade book collector wire steady chores
     straight juggler rabbits quarter hatTrick almanac
@@ -46,7 +46,7 @@ const cards = {
     dPalindrome dLadder dRevolving dSixty dHabit mPoker mGreek mShapes mSchool xDance xUpDown xHoover xValve xStillAlive xPacifist xAgain
     kOff kMph kSpots kDarts dYear dStamp cTriple pWeek uDownpour uMirror meridian siblings shoulders predator shinobi beeDay animalDay sdExtra sdHobbit sdLara sdRing sdPuffball sdBounty sdShotgun gHerbs gBadges gKaraoke gMasks gBoy gEndure xSheep xHats xWedding xMaxed vInner eLetters`,
   epic: `slice twelve dozen patience perfectYear hat keyring
-    devoted matchmaker headliners chain mwf fiveActs thereBack golden guard trilogy clockwork epochs thirteen halfway
+    sideB devoted matchmaker headliners chain mwf fiveActs thereBack golden guard trilogy clockwork epochs thirteen halfway
     insane reclaimer spectre horsemen mileHigh fallen bonfires witcher redeemed uTwoLists borrowed spectrum highStraight quarterCentury birthdayPerfect odyssey
     constellation commons sagaTeller longMemory
     vHeadFirst vTwoYears vForty vAnniversary sdMirror sdRoot dEcho dBeast dTape mWeek mMonths mTenses xSins xNoTakeBacks
