@@ -454,6 +454,17 @@ export function dateMemory(p, game, row, now) {
   if (p.start > now) throw new HttpError(400,row.part ? 'That part of the year has not come yet.' : 'This release is still in the future.', {field:row.part ? 'part' : 'year'});
 }
 
+/**
+ * What you remember of a play, on the console you correct it to. The part of the year, the last year,
+ * the Christmas you got it and "a different game" are about the play, not the console. Only a period
+ * counted from a launch goes, unless both consoles had the same one.
+ */
+export function moveMemory(was, to) {
+  const {year=null,part,until,gift_year,apart} = was;
+  const fits = launchPart(part) ? !!to.release_on && to.release_on===was.release_on : validPart(part,part==='gift' ? gift_year : year,to.release_on);
+  return {...to,year,...(until ? {until} : {}),...(part && fits ? {part} : {}),...(gift_year ? {gift_year} : {}),...(apart ? {apart} : {})};
+}
+
 // A year on a remembered play is a personal recollection. It is separate
 // from the game's start/finish dates and from an inferred chart window.
 export function memoryYearOptions(e, h = JSON.parse(e.hist || '{}')) {
@@ -495,6 +506,7 @@ export function setMemoryYear(e,h,b,finishBy=null) {
   h.mode=p.start ? 'auto' : 'undated';
   const meta=JSON.parse(e.meta || '{}');
   meta.memory=p.memory || {platform:o.platform,year:null,release_on:game.release_on,release_year:releaseYear};
+  if (was.apart) meta.memory.apart=true;
   if (was.gift_year) {
     meta.memory.gift_year=was.gift_year;
     if (!year) meta.memory.part='gift';

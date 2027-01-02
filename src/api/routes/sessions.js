@@ -12,6 +12,7 @@ import { memo, dayKey, parseDay } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
 import { shelfGame } from '../../services/release-catalog.js';
+import { moveMemory } from '../../services/classics.js';
 import { splitSystem } from '../../services/franchises/parts.js';
 import { yearless } from '../../services/franchises/catalog.js';
 import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/release-evidence.js';
@@ -168,7 +169,7 @@ export function register(r, app, ctx) {
         const dest=shelfGame(on.platform,yearless(name));
         const floor=dest?.release_on || (dest && String(dest.year));
         const first=db.prepare('SELECT MIN(started_at) t FROM sessions WHERE entry_id=? AND kind=?').get(id,'play').t;
-        const dates=[meta.memory?.year, e.first_played_at && dayOf(e.first_played_at),
+        const dates=[meta.memory?.year, meta.memory?.gift_year && meta.memory.gift_year+'-12-25', e.first_played_at && dayOf(e.first_played_at),
           e.last_played_at && dayOf(e.last_played_at), first && dayOf(first)].filter(Boolean);
         if (floor && dates.some(date=>compareDates(String(date),floor)<0))
           throw new HttpError(400,dest.title+' came out on '+on.label+' in '+dest.year+'. Check the play dates or choose the earlier system.');
@@ -178,7 +179,7 @@ export function register(r, app, ctx) {
         if (meta.memory) {
           if (dest && meta.memory.year===dest.year && !dest.release_on && e.first_played_at)
             throw new HttpError(400,'The release day on '+on.label+' is unknown. Clear the play year before changing systems, then add it back.');
-          meta.memory={platform:on.platform,year:meta.memory.year ?? null,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null};
+          meta.memory=moveMemory(meta.memory,{platform:on.platform,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null});
         }
       }
       const label = `Played on ${on.label}: ${gameTitle(e.game_id)}${meta.played_on && meta.played_on !== on.label ? ` (was ${meta.played_on})` : ''}`;
