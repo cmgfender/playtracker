@@ -10,7 +10,8 @@
 # Reports and replies are signed. Vestigo can pause incoming reports or disconnect this PC.
 # Right-click the tray icon to change sharing, pause locally (also stops check-ins), or quit.
 #
-# It is set up with the line Vestigo shows under Accounts. To take it off, disconnect this PC there: the tool then
+# Download this file or use the command under Accounts on your gaming PC. The server can run on another host.
+# To take it off, disconnect this PC in Accounts: the tool then
 # removes itself. Or run this script with -Remove. Everything it keeps is in %LOCALAPPDATA%\Vestigo\pc-game-tool,
 # including the pending play times and local privacy choices.
 #
@@ -655,14 +656,15 @@ static class Helper {
       if (played.Count == 0 && (whole || (mark != galaxyMark && now - readAt >= look * 20000L))) {
         galaxyMark = mark; readAt = now;
         try { pendingGalaxy = Galaxy.Read(); galaxyEpic = pendingGalaxy.Epic; }
-        catch (Exception e) { pendingGalaxy = null; unread = " GOG Galaxy's record could not be read: " + e.Message; } // (the rest still goes)
+        catch (Exception e) { pendingGalaxy = null; galaxyMark = ""; galaxy = null; unread = " GOG Galaxy's record could not be read: " + e.Message; } // (the rest still goes)
       }
       if (pendingGalaxy != null) { sum = Hex(pendingGalaxy.Digest()); if (sum != galaxySent || whole) galaxy = pendingGalaxy; else pendingGalaxy = null; }
     }
     List<Play> over = played.GetRange(0, Math.Min(200, played.Count)); bool whole_ = whole;
-    if (!held && Library && !Timing && (galaxy == null || unread.Length > 0)) {
-      status = "Galaxy unavailable"; sentAt = now; due = false; return;
-    }
+    // Even if Galaxy is temporarily unavailable, the server needs to know
+    // that this PC stopped sharing live play. No empty library or fake scan.
+    bool unavailable = !held && Library && !Timing && (galaxy == null || unread.Length > 0);
+    if (unavailable) galaxy = new Payload("\"unavailable\":true");
     Payload body = held ? CheckOnly : Body(over, galaxy);
     due = false; sentAt = now;
     Answer a = null; string problem = null;
@@ -685,6 +687,7 @@ static class Helper {
         File.Delete(HoldFile); held = false; due = true; floor = Now(); Wake.Set();
         return;
       }
+      if (unavailable) { status = "Galaxy unavailable"; return; }
       played.RemoveRange(0, over.Count);
       if (galaxy != null && galaxy == pendingGalaxy) { galaxySent = sum; pendingGalaxy = null; whole = false; }
       if (a.Text.Contains("\"send_all\":true") && !whole_) { whole = true; due = true; }
@@ -1019,6 +1022,50 @@ if ($Remove) {
   Write-Host 'Vestigo PC Game Tool is gone from this PC. What it sent stays in Vestigo.'
   return
 }
+# Opening the downloaded script on its own. The file contains no server address,
+# folders or key. Never evaluate pasted text or pass the code on a command line.
+$Downloaded = -not $PSBoundParameters.Count
+if ($Downloaded) {
+  Write-Host 'Vestigo PC Game Tool (alpha) for this Windows PC'
+  Write-Host 'Open your Vestigo server in a browser on this PC. In Accounts, copy your private setup code.'
+  $secret = Read-Host 'Paste your private setup code' -AsSecureString
+  try {
+    $inputCode = [System.Net.NetworkCredential]::new('', $secret).Password.Trim()
+    if ($inputCode.Length -gt 16384 -or $inputCode -cnotmatch '^VestigoPC1\.([A-Za-z0-9+/]+=*)$') { throw 'code' }
+    $setup = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($inputCode.Substring(11))) | ConvertFrom-Json
+    if ($setup -isnot [PSCustomObject] -or $setup.server -isnot [string] -or $setup.token -isnot [string] -or
+        $setup.share -isnot [string] -or $setup.folder -isnot [string] -or $setup.hash -isnot [string]) { throw 'fields' }
+    $Server = $setup.server
+    $uri = [Uri]$Server
+    if (-not $uri.IsAbsoluteUri -or $Server -cnotmatch '^https?://(?:[a-zA-Z0-9._-]+|\[[0-9a-f:]+\])(?::[0-9]+)?$' -or
+        $uri.GetLeftPart([UriPartial]::Authority) -ne $Server) { throw 'address' }
+    if ($setup.token -cnotmatch '^[A-Za-z0-9_-]{32,80}$' -or $setup.share -cnotmatch '^(galaxy|pcgames)(,(galaxy|pcgames|live|stores|folders|name))*$') { throw 'settings' }
+    $Key = $setup.token
+    $Share = $setup.share
+    if ($setup.folder) {
+      $dir = [Uri]::UnescapeDataString($setup.folder)
+      if ($dir -notmatch '^[a-z]:[\\/]' -or $dir -match '[\x00-\x1f"*?<>|]' -or $Share.Split(',') -notcontains 'pcgames') { throw 'folder' }
+      $Folder = @($dir)
+    }
+  } catch {
+    Write-Warning 'Setup code or folder not recognized. Copy a fresh Windows setup code in Accounts. Use a local drive for a games folder.'
+    [void](Read-Host 'Press Enter to close')
+    return
+  } finally { $secret.Dispose(); $inputCode = $null }
+  if (-not $PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ne $setup.hash) {
+    Write-Warning 'This download does not match your setup code. Download the current file from Accounts and try again.'
+    [void](Read-Host 'Press Enter to close')
+    return
+  }
+  Write-Host "Send game activity to $Server"
+  if ($uri.Scheme -eq 'http') { Write-Warning 'This connection is unencrypted. Only continue on a trusted private network.' }
+  if ($uri.IsLoopback) { Write-Warning 'This address points to this gaming PC. If your server runs elsewhere, cancel and open its network address in your browser.' }
+  $labels = @{galaxy='GOG and Epic history';pcgames='PC game sessions';live='live play';stores='Steam and Xbox timing';folders='games folder detection';name='computer name'}
+  Write-Host ('Sharing: ' + (($Share.Split(',') | ForEach-Object { $labels[$_] }) -join ', '))
+  if ($Folder) { Write-Host "Extra games folder: $Folder" }
+  Write-Host 'Starts at Windows sign-in. Pause or quit from the tray.'
+  if ((Read-Host 'Install for this Windows user? Type Y to continue') -ne 'Y') { return }
+}
 $Server = "$Server".Trim().TrimEnd('/')
 if ($Key -eq 'prompt') {
   Write-Host "Vestigo PC Game Tool (alpha) - $Server"
@@ -1040,3 +1087,4 @@ try {
   Write-Warning $_.Exception.Message
   if (-not $had) { try { Remove-Helper } catch { } }
 }
+if ($Downloaded) { [void](Read-Host 'Press Enter to close') }

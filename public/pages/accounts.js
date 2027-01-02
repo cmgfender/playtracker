@@ -9,7 +9,7 @@ import { exactPlaytime } from '../playtext.js';
 import { fixCall, fixSheet, reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
-import { PC_LINE } from '../pcline.js';
+import { PC_LINE, localPcAddress, windowsSetupCode } from '../pcline.js';
 
 function accountPath(a, unlink = false) {
   const path = '/accounts/' + a.id;
@@ -150,12 +150,16 @@ const pcOption = (id, text) => `<label class="small row" style="min-height:40px;
 /** Start with just the requested source. No private setup key until the player asks for a command. */
 function pcSheet(info, { done = rerender } = {}) {
   const at = location.origin;
+  const loopback = localPcAddress(location.hostname);
   const games = pcSource(info) === 'pcgames';
   let windows = !/Linux/.test(navigator.userAgent) || /Android/.test(navigator.userAgent);
   modal({
     title: 'Vestigo PC Game Tool · Alpha',
     body: `<div class="stack" style="overflow-wrap:anywhere">
-      <div class="seg" role="group" aria-label="Choose your computer"><button type="button" data-system="windows">Windows</button><button type="button" data-system="linux">Linux or Steam Deck</button></div>
+      <div class="small"><b>Set up the computer you play on.</b> ${loopback
+        ? 'This address only works here. Playing on another PC? Open Vestigo on that PC using the server’s network name or IP and port. Go to Accounts and set up this game source there.'
+        : 'Your server can stay on Linux, Unraid or another computer. Open this page on your gaming PC and choose its operating system.'}</div>
+      <div class="seg" role="group" aria-label="Gaming computer operating system"><button type="button" data-system="windows">Windows</button><button type="button" data-system="linux">Linux or Steam Deck</button></div>
       <div class="card" style="padding:14px"><b id="pc-title"></b><div class="small muted" id="pc-data" aria-live="polite" style="margin-top:6px"></div>
         ${pcOption('include', games ? 'Also sync GOG and Epic hours' : 'Also track other PC games')}
         <div id="pc-timing">${pcOption('live', 'Show what I’m playing live in Vestigo')}</div>
@@ -171,18 +175,19 @@ function pcSheet(info, { done = rerender } = {}) {
           <div class="small muted">Otherwise you’ll see Windows PC or Linux PC with a number. Running setup again replaces this computer’s settings.</div>
         </details>
       </div>
-      <div class="small">Sends to <b>${esc(at)}</b>. ${location.protocol === 'http:' ? 'This connection is unencrypted. Use HTTPS or a trusted private network. ' : ''}${['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? 'This address works only on this computer.' : ''}
+      <div class="small">Sends to <b>${esc(at)}</b>. ${location.protocol === 'http:' ? 'This connection is unencrypted. Use HTTPS or a trusted private network. ' : ''}
         <details><summary class="link" style="cursor:pointer">What’s installed and how to stop it</summary><div id="pc-what" class="muted"></div></details>
       </div>
       <ol class="acc-steps" id="pc-steps" style="margin-top:14px"></ol>
-      <div class="small muted">Keep the key private. It lets this computer send play to your library. Paste it only at the installer’s prompt.</div>
+      <div class="small muted" id="pc-private"></div>
       <button class="btn primary" id="pc-prepare">Get setup command and key</button>
-      <div id="pc-ready" hidden><div class="row wrap"><button class="btn primary" id="pc-copy">1. Copy command</button><button class="btn" id="pc-copy-key">2. Copy private key</button></div>
+      <div id="pc-ready" hidden><div class="row wrap"><a class="btn primary" id="pc-download" download="Vestigo-PC-Game-Tool.ps1" hidden>1. Download for Windows</a><button class="btn primary" id="pc-copy">1. Copy command</button><button class="btn" id="pc-copy-key">2. Copy private key</button></div>
         <pre class="code" id="pc-key" hidden tabindex="0" aria-label="Private setup key" style="white-space:pre-wrap;word-break:break-all"></pre>
         <details id="pc-command" style="margin-top:10px"><summary class="link small" style="cursor:pointer">Inspect setup command</summary>
           <pre class="code" id="pc-line" tabindex="0" aria-label="Setup command" style="white-space:pre-wrap;word-break:break-all"></pre>
         </details>
       </div>
+      <button type="button" class="btn" id="pc-method" hidden></button>
       <div class="small" role="status" id="pc-wait"></div>
     </div>`,
     foot: '<span class="grow"></span><button class="btn" data-close>Close</button>',
@@ -190,7 +195,9 @@ function pcSheet(info, { done = rerender } = {}) {
       const get = id => el.querySelector('#pc-' + id);
       const line = get('line'), wait = get('wait'), prepare = get('prepare'), copy = get('copy');
       const here = () => el.isConnected && !el.closest('.closing');
-      let key, copied;
+      let key, copied, setup, command = false;
+      const download = get('download');
+      const downloading = () => windows && !command;
       const show = () => {
         for (const x of el.querySelectorAll('[data-system]')) {
           const active = windows === (x.dataset.system === 'windows');
@@ -213,16 +220,35 @@ function pcSheet(info, { done = rerender } = {}) {
           ? 'A small app starts when you sign in to Windows. Right-click its tray icon to change sharing or pause. Program paths and the list of running apps stay on your PC.'
           : `A scheduled script reads Heroic and Lutris${other ? ' and Prism Launcher' : ''}. Nothing stays running between checks. To pause locally, run <code>${esc(pcLinux)} --pause</code>. Replace <code>--pause</code> with <code>--resume</code> or <code>--remove</code>.`) +
           ` No store password needed. Disconnect in Accounts to stop reports and remove the helper when it next checks in. Launcher totals can catch up after a pause. <a class="link" href="/helper/${windows ? 'windows.ps1' : 'launchers.py'}" target="_blank" rel="noopener">Read the script</a>`;
-        get('steps').innerHTML = windows
+        const file = downloading();
+        get('method').hidden = !windows;
+        get('method').textContent = file ? 'Use a command instead' : 'Use the Windows download instead';
+        prepare.textContent = file ? 'Prepare Windows download' : 'Get setup command and key';
+        get('private').textContent = file
+          ? 'The download contains no key. Keep your setup code private. It lets this PC send play to your library.'
+          : 'Keep the key private. Paste it only at the installer’s prompt.';
+        download.hidden = !file;
+        copy.hidden = file;
+        get('copy-key').textContent = file ? '2. Copy private setup code' : '2. Copy private key';
+        get('command').hidden = file;
+        get('steps').innerHTML = file
+          ? '<li>Download the setup script on your gaming PC. Right-click it and choose <b>Run with PowerShell</b>.</li><li>Copy your setup code here and paste it at the private prompt.</li><li>Check the server address and sharing choices, then confirm the installation.</li>'
+          : windows
           ? '<li>On your gaming PC, open <b>Windows PowerShell</b> from Start.</li><li>Copy the command below, paste it there and press Enter.</li>'
           : '<li>Open a terminal on your gaming PC. On Steam Deck, use <b>Konsole</b> in Desktop Mode.</li><li>Copy the command below, paste it there and press Enter.</li>';
-        get('steps').insertAdjacentHTML('beforeend', '<li>Check the address in the terminal. Paste your key at the prompt. It stays hidden.</li>');
+        if (!file) get('steps').insertAdjacentHTML('beforeend', '<li>Check the address in the terminal. Paste your key at the prompt. It stays hidden.</li>');
         if (key) {
-          line.textContent = PC_LINE[windows ? 'windows' : 'linux']({ at, key: windows ? 'prompt' : '--prompt', sums: key.sums, share, folder: timing ? get('folder').value.trim() : '' });
-          wait.textContent = copied && copied !== line.textContent ? 'Your choices changed. Copy the updated command before you run it.' : 'Waiting for this PC to send its first report…';
+          const folder = timing ? get('folder').value.trim() : '';
+          download.href = '/helper/windows.ps1?v=' + key.sums.windows;
+          setup = file ? windowsSetupCode({ at, key: key.token, sums: key.sums, share, folder }) : key.token;
+          line.textContent = file ? '' : PC_LINE[windows ? 'windows' : 'linux']({ at, key: windows ? 'prompt' : '--prompt', sums: key.sums, share, folder });
+          wait.textContent = copied && copied !== (file ? setup : line.textContent)
+            ? file ? 'Your choices changed. Copy a fresh setup code before installing.' : 'Your choices changed. Copy the updated command before you run it.'
+            : 'Waiting for this PC to send its first report…';
         }
       };
       for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => { windows = b.dataset.system === 'windows'; show(); });
+      get('method').addEventListener('click', () => { command = !command; show(); });
       el.addEventListener('input', show);
       show();
       async function copyText(text, secret) {
@@ -239,24 +265,24 @@ function pcSheet(info, { done = rerender } = {}) {
             else get('command').open = false;
           }
         }
-        if (!secret) { copied = text; show(); }
-        toast(ok ? (secret ? 'Copied key · paste at the private prompt' : 'Copied command · paste in your terminal') : 'Press Ctrl+C to copy the selected text');
+        if (!secret || downloading()) { copied = text; show(); }
+        toast(ok ? (secret ? 'Copied · paste at the private prompt' : 'Copied command · paste in your terminal') : 'Press Ctrl+C to copy the selected text');
       }
       copy.addEventListener('click', () => copyText(line.textContent, false));
-      get('copy-key').addEventListener('click', () => copyText(key.token, true));
+      get('copy-key').addEventListener('click', () => copyText(setup, true));
       get('key').addEventListener('blur', () => { get('key').textContent = ''; get('key').hidden = true; });
       prepare.addEventListener('click', async () => {
         prepare.disabled = true;
         try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); }
         catch (e) { wait.textContent = e.message; prepare.disabled = false; return; }
-        prepare.hidden = true; get('ready').hidden = false; show(); copy.focus();
+        prepare.hidden = true; get('ready').hidden = false; show(); (downloading() ? download : copy).focus();
         while (here()) {
           await new Promise((r) => setTimeout(r, 2500));
           if (!here()) return;
           let now; try { now = await api('/galaxy'); } catch { continue; }
           if (!here()) return;
           const pc = now.pcs.find((x) => x.id === key.id);
-          if (!pc) { wait.textContent = 'This command was turned off. Close this window and start again.'; return; }
+          if (!pc) { wait.textContent = 'This setup was turned off. Close this window and start again.'; return; }
           if (!pc.last_used_at) continue;
           close(); toast('Your PC is connected'); done(); return;
         }

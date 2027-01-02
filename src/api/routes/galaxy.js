@@ -22,6 +22,26 @@ export function register(r, app, ctx) {
   const live = new Map(); // what each PC says it is playing
   sync.pcNow = (account, now) => (live.size ? onPc(live, account, now) : null);
 
+  const withdraw = async (id) => {
+    if (live.has(id)) await watched({ db, sync }, {}, { key: id, live, withdraw: true });
+  };
+  // Token numbers may be reused. Never carry an old PC's last library scan
+  // into the new pairing, including pairings revoked before this update.
+  const forgetSnapshot = (id) => {
+    for (const a of helperAccounts(db)) if (a.state?.galaxy?.seen?.[id]) {
+      unmemoized(db, db.prepare("UPDATE accounts SET state = json_remove(state, '$.galaxy.seen.' || ?) WHERE id = ?").run(JSON.stringify(String(id)), a.id));
+    }
+  };
+  sync.forgetPc = async (id) => {
+    if (id == null) {
+      for (const key of [...live.keys()]) await withdraw(key);
+      unseen.clear(); notConnected = {};
+    } else {
+      forgetSnapshot(id);
+      await withdraw(id);
+    }
+  };
+
   const status = () => {
     const accounts = helperAccounts(db);
     const choices = new Map(Object.values(auth.pcKeys()).map(x => [`helper:${x.k}`, x]));
@@ -43,7 +63,9 @@ export function register(r, app, ctx) {
     if (!helperAccounts(db).length) throw new HttpError(409, 'Connect GOG, Epic or PC games first.');
     // (a line nobody pasted within a day is no PC)
     db.prepare("DELETE FROM api_tokens WHERE scope = 'helper' AND last_used_at IS NULL AND created_at < ?").run(Date.now() - 86_400_000);
-    return { ...auth.createHelperToken(), sums: { windows: sumOf('windows.ps1'), linux: sumOf('launchers.py') } };
+    const pc = auth.createHelperToken();
+    forgetSnapshot(pc.id);
+    return { ...pc, sums: { windows: sumOf('windows.ps1'), linux: sumOf('launchers.py') } };
   }, { summary: 'A key for Vestigo PC Game Tool on one PC (shown once). It signs the play time that PC sends, and opens nothing else', returns: '{ id, token, scope: helper, sums: { windows, linux } (the SHA-256 of each script) }' });
 
   // An account can stop accepting reports. Only the person at the PC may widen its permissions.
@@ -56,10 +78,7 @@ export function register(r, app, ctx) {
     if (!record || !record.share) throw new HttpError(404, 'Set up this PC with the latest helper first.');
     record.paused = c.body.paused;
     auth.savePcKeys(keys);
-    if (record.paused && live.has(id)) {
-      await watched({ db, sync }, {}, { key: id, live });
-      live.delete(id);
-    }
+    if (record.paused) await withdraw(id);
     return { ok: true, paused: record.paused };
   }, { summary: 'Pause or resume incoming reports for one PC. Local pauses stay in effect', body: '{ paused: boolean }', returns: '{ ok, paused }' });
 
@@ -68,18 +87,22 @@ export function register(r, app, ctx) {
     const out = { ok: true, accounts: [], not_connected: {} };
     if (key && c.auth.pc && auth.pcKeys()[c.auth.pc.id]?.paused) return { ok: true, pc_paused: true };
     if (body.check === true) return { ok: true, pc_paused: false };
-    const library = body.same !== true && (!body.watch || body.times !== undefined || body.games !== undefined)
+    const library = body.unavailable !== true && body.same !== true && (!body.watch || body.times !== undefined || body.games !== undefined)
       ? readPcLibrary(db, body) : null;
     // (what was seen goes first: the minutes a launcher's record brings then get their real start and end)
     let seen = null;
-    if (body.watch && typeof body.watch === 'object') {
+    const sharing = typeof body.share === 'string' ? body.share.split(',') : null;
+    const timing = !sharing || sharing.includes('pcgames');
+    const livePlay = timing && (!sharing || sharing.includes('live'));
+    if (timing && body.watch && typeof body.watch === 'object') {
+      const watch = livePlay ? body.watch : { ...body.watch, playing: [] };
       const off = typeof body.now === 'number' && Number.isFinite(body.now) ? Date.now() - body.now : 0;
-      const { account, missing } = await watched({ db, sync }, body.watch, { key, skew: Math.abs(off) > CLOCK_OFF ? off : 0, live });
+      const { account, missing } = await watched({ db, sync }, watch, { key, skew: Math.abs(off) > CLOCK_OFF ? off : 0, live });
       if (account) { seen = account; unseen.clear(); } else for (const t of missing) if (unseen.size < 1000) unseen.add(t);
-    }
+    } else if (!livePlay) await withdraw(key);
     // (a PC that only watched has no record of a launcher in its message)
     // (an account connected since has seen nothing yet: the PC is asked for the whole list again)
-    if (body.same === true) out.send_all = galaxySame({ db, sync }, key) || undefined;
+    if (body.unavailable !== true && body.same === true && (!sharing || sharing.includes('galaxy'))) out.send_all = galaxySame({ db, sync }, key) || undefined;
     else if (library) {
       Object.assign(out, await galaxyReport({ db, sync }, body, key, library));
       notConnected = out.not_connected;
@@ -88,10 +111,9 @@ export function register(r, app, ctx) {
     const pc = typeof body.pc === 'string' ? body.pc.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40) : '';
     if (key) {
       const name = pc ? (body.watch || body.share && !Array.isArray(body.games) ? pc : `${sourceOf(body)} on ${pc}`) : null;
-      if (typeof body.share === 'string' && c.auth.pc) {
+      if (sharing && c.auth.pc) {
         const keys = auth.pcKeys(), record = keys[c.auth.pc.id];
-        const enabled = body.share.split(',');
-        const share = ['galaxy','pcgames','live','stores','folders','custom','name'].filter(x => enabled.includes(x));
+        const share = ['galaxy','pcgames','live','stores','folders','custom','name'].filter(x => sharing.includes(x));
         if (record && String(record.share) !== String(share)) {
           record.share = share;
           auth.savePcKeys(keys);
@@ -102,7 +124,7 @@ export function register(r, app, ctx) {
     return out;
   }, {
     summary: `What Vestigo PC Game Tool read or saw on a PC, for the accounts ${HELPED.join(', ')}. From GOG Galaxy (times, played, names, extras; same: true when nothing changed), from Heroic and Lutris (from, games), and the games it saw running (watch). New minutes become sessions`,
-    body: '{ check: true } | { pc?, share?, now? (the PC’s clock, ms), times: [{ user, key: "gog_<id>" | "epic_<id>", minutes }], played: [{ user, key, at: "YYYY-MM-DD HH:MM:SS" (UTC) }], names: [{ user?, key, type: title|originalTitle, value: JSON text }], extras: [{ key }], watch?: { sessions: [{ store, game?, title, start, end, galaxy? }], playing: [{ store, game?, title, start, galaxy? }], steam_user? } } | { pc?, from?: ["Heroic", "Lutris"], games: [{ key, title, minutes, first?, last? (when it ended) }] }',
+    body: '{ check: true } | { share, unavailable: true } | { pc?, share?, now? (the PC’s clock, ms), times: [{ user, key: "gog_<id>" | "epic_<id>", minutes }], played: [{ user, key, at: "YYYY-MM-DD HH:MM:SS" (UTC) }], names: [{ user?, key, type: title|originalTitle, value: JSON text }], extras: [{ key }], watch?: { sessions: [{ store, game?, title, start, end, galaxy? }], playing: [{ store, game?, title, start, galaxy? }], steam_user? } } | { pc?, from?: ["Heroic", "Lutris"], games: [{ key, title, minutes, first?, last? (when it ended) }] }',
     returns: '{ ok, pc_paused? } | { ok, accounts: [{ platform, games, new_minutes?, paused? }], not_connected: { epic?: games }, send_all? }. Its message is signed (see auth.js) and so is its answer; 410 with details.code key_ended, signed, when its key was turned off, so the tool removes itself',
   });
 }

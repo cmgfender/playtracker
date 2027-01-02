@@ -253,4 +253,128 @@ describe('PC games', () => {
     await say(watch([g('ea', `<img src=x>\n${'y'.repeat(999)}`, T, T + HOUR)]));
     assert.equal(games()[0][0].length <= 300, true);
   });
+
+  for (const change of ['disconnect', 'switch to Galaxy only', 'turn off live sharing']) {
+    test(change + ' removes only this PC from Now Playing and the next heartbeat cannot restore it', async () => {
+      await connect('pcgames', 'gog');
+      const a = await api('POST', '/galaxy/keys', {});
+      key = a.token;
+      const other = await pcKey();
+      const live = (title) => ({ share: 'pcgames,live', ...watch([], [g('riot', title, Date.now() - MIN)]) });
+      const otherGame = live('Other PC');
+      await say(live('First PC'));
+      await say(otherGame, other);
+      assert.equal((await nowPlaying()).length, 2);
+      if (change === 'disconnect') assert.ok((await api('DELETE', '/tokens/' + a.id)).ok);
+      else if (change === 'switch to Galaxy only') await say({ share: 'galaxy', same: true });
+      else await say({ share: 'pcgames', ...watch() });
+      assert.deepEqual((await nowPlaying()).map(x => x[0]), ['Other PC']);
+      await say(otherGame, other);
+      assert.deepEqual((await nowPlaying()).map(x => x[0]), ['Other PC']);
+      assert.deepEqual(plays(), []);
+    });
+  }
+
+  test('a reconnected account never inherits another player’s live game', async () => {
+    const [id] = await connect('pcgames', 'gog');
+    key = await pcKey();
+    const other = await pcKey();
+    await say(watch([], [g('ea', 'Earlier player', Date.now() - MIN)]));
+    assert.equal((await nowPlaying()).length, 1);
+    await api('DELETE', '/accounts/' + id);
+    assert.ok(!app.app.sync.account(id));
+    const [next] = await connect('pcgames');
+    assert.ok(next && next !== id);
+    await say(watch(), other);
+    assert.deepEqual(await nowPlaying(), []);
+  });
+
+  test('a newly paired PC needs its own launcher snapshot even when the database reuses a key number', async () => {
+    await connect('gog');
+    const first = await api('POST', '/galaxy/keys', {}); key = first.token;
+    await say({ share: 'galaxy', ...galaxy([['gog_1', 'Fez', 100, T]]) });
+    assert.ok(!(await say({ share: 'galaxy', same: true })).send_all);
+    await api('DELETE', '/tokens/' + first.id);
+    const second = await api('POST', '/galaxy/keys', {});
+    assert.equal((await say({ share: 'galaxy', same: true }, second.token)).send_all, true);
+    assert.deepEqual(games(), [['Fez', 'gog', 100]]);
+  });
+
+  test('stopping a running session does not count it twice after disconnect and reconnect', async () => {
+    await connect('pcgames');
+    const first = await api('POST', '/galaxy/keys', {}); key = first.token;
+    const session = g('riot', 'One game', T, T + HOUR);
+    await say(watch([session]));
+    await api('DELETE', '/tokens/' + first.id);
+    await say(watch([session]), await pcKey());
+    assert.deepEqual(games(), [['One game', 'pcgames', 60]]);
+    assert.equal(plays().length, 1);
+  });
+
+  test('an Accounts pause is not a successful sync from an offline gaming PC', async () => {
+    const [id] = await connect('pcgames');
+    const pc = await api('POST', '/galaxy/keys', {});
+    await say({ share: 'pcgames,live', ...watch([], [g('riot', 'My game', Date.now() - MIN)]) }, pc.token);
+    db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(T, id);
+    assert.ok((await api('POST', '/galaxy/pcs/' + pc.id + '/pause', { paused: true })).ok);
+    assert.deepEqual(await nowPlaying(), []);
+    assert.equal(app.app.sync.account(id).last_sync_at, T);
+  });
+
+  test('a sessions-only update keeps finished play but drops live titles and does not refresh Galaxy', async () => {
+    const [, gog] = await connect('pcgames', 'gog');
+    key = await pcKey();
+    await say({ share: 'galaxy', ...galaxy([['gog_1', 'Fez', 100, T]]) });
+    db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(T, gog);
+    await say({ share: 'pcgames', same: true, ...watch([g('riot', 'Finished', T, T + HOUR)], [g('riot', 'Private', Date.now() - MIN)]) });
+    assert.deepEqual(await nowPlaying(), []);
+    assert.equal(app.app.sync.account(gog).last_sync_at, T);
+    assert.deepEqual(games(), [['Fez', 'gog', 100], ['Finished', 'pcgames', 60]]);
+  });
+
+  test('Galaxy-only sharing cannot import an old watch payload', async () => {
+    await connect('pcgames', 'gog');
+    key = await pcKey();
+    await say({ share: 'galaxy', ...galaxy([['gog_1', 'Fez', 100, T]]),
+      ...watch([g('riot', 'Old session', T, T + HOUR)], [g('riot', 'Still playing', Date.now() - MIN)]) });
+    assert.deepEqual(await nowPlaying(), []);
+    assert.deepEqual(games(), [['Fez', 'gog', 100]]);
+  });
+
+  test('removing the last helper account stops PC sightings on Steam too', async () => {
+    store('steam', [['1145360', 'Hades', 600]]);
+    const [id] = await connect('pcgames');
+    key = await pcKey();
+    await say(watch([], [g('steam', 'Hades', Date.now() - MIN, null, { game: '1145360' })]));
+    assert.equal((await nowPlaying()).length, 1);
+    assert.ok((await api('DELETE', '/accounts/' + id)).ok);
+    assert.deepEqual(await nowPlaying(), []);
+    assert.equal((await sendPc(base, key, { check: true })).status, 410);
+  });
+
+  test('disconnecting one PC keeps another PC playing the same title until it stops', async () => {
+    await connect('pcgames');
+    const first = await api('POST', '/galaxy/keys', {});
+    key = await pcKey();
+    const game = watch([], [g('riot', 'Same title', Date.now() - MIN)]);
+    await say(game, first.token);
+    await say(game);
+    await api('DELETE', '/tokens/' + first.id);
+    assert.equal((await nowPlaying()).length, 1);
+    await say(watch());
+    assert.deepEqual(await nowPlaying(), []);
+  });
+
+  test('a switch to unavailable Galaxy withdraws live play without claiming a new library scan', async () => {
+    const [pc, gog] = await connect('pcgames', 'gog');
+    key = await pcKey();
+    await say({ share: 'pcgames,live', ...watch([], [g('riot', 'My game', Date.now() - MIN)]) });
+    assert.equal((await nowPlaying()).length, 1);
+    db.prepare('UPDATE accounts SET last_sync_at = ?').run(T);
+    const state = await say({ share: 'galaxy', unavailable: true });
+    assert.deepEqual(state.accounts, []);
+    assert.deepEqual(await nowPlaying(), []);
+    assert.deepEqual([pc, gog].map(id => app.app.sync.account(id).last_sync_at), [T, T]);
+    assert.deepEqual((await api('GET', '/galaxy')).pcs[0].share, ['galaxy']);
+  });
 });

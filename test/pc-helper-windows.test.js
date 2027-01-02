@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
-import { PC_LINE } from '../public/pcline.js';
+import { PC_LINE, windowsSetupCode } from '../public/pcline.js';
 
 const skip = process.platform !== 'win32' || !process.env.CI ? 'needs Windows in CI' : false;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -121,6 +121,41 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.match(await ps(line('')), /Copy the whole line/);
     assert.match(await ps(PC_LINE.windows({ at: base, key: token, sums: { windows: '0'.repeat(64) } })), /not the script/);
     assert.ok(!fs.existsSync(home)); assert.deepEqual(await pids(), []);
+  });
+
+  test('downloaded Windows setup confirms the server and choices before installing, with no command to paste', async () => {
+    const file = path.join(root, 'Vestigo PC Game Tool.ps1');
+    const response = await fetch(base + '/helper/windows.ps1?v=' + sums.windows);
+    assert.equal(response.status, 200);
+    const script = Buffer.from(await response.arrayBuffer());
+    fs.writeFileSync(file, script);
+    assert.ok(!script.includes(token));
+    const setup = (at, hash = sums.windows) => windowsSetupCode({ at, key: token, sums: { windows: hash }, share: 'pcgames' });
+    // Stand in for a user pasting into Read-Host. Nothing private is in the command.
+    const install = (code, confirm) => run('powershell.exe', ['-NoProfile', '-Command', `
+      function Read-Host {
+        param([string]$Prompt, [switch]$AsSecureString)
+        if ($AsSecureString) { return ConvertTo-SecureString $env:TEST_CODE -AsPlainText -Force }
+        if ($Prompt -like 'Install for*') { return $env:TEST_CONFIRM }
+      }
+      & '${file}'
+    `], { env: { ...process.env, TEST_CODE: code, TEST_CONFIRM: confirm }, timeout: 90_000 });
+    seen.length = 0;
+    assert.match(await install('incomplete', 'Y'), /not recognized/);
+    assert.match(await install(setup(base, '0'.repeat(64)), 'Y'), /does not match/);
+    const remote = 'http://linux-box.home:7720';
+    const cancel = await install(setup(remote), 'N');
+    assert.ok(cancel.includes(remote) && cancel.includes('PC game sessions'), cancel);
+    assert.ok(!fs.existsSync(home));
+    assert.equal(seen.length, 0);
+    const code = setup(base);
+    const out = await install(code, 'Y');
+    assert.match(out, /Done\./, out);
+    assert.ok(!out.includes(token) && !out.includes(code));
+    await until('the downloaded tool is running', async () => (await pids()).length === 1);
+    assert.ok(seen.some(x => x.url === '/api/v1/galaxy/report' && JSON.parse(x.body).share === 'pcgames'));
+    assert.ok(!seen.some(x => JSON.stringify(x).includes(token) || JSON.stringify(x).includes(code)));
+    await stopHelper();
   });
 
   // Exercise the real menu callbacks in a disposable process. No remote control endpoint in the installer.
