@@ -393,7 +393,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), ORI);
       // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
       let dlg = await more();
-      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Never suggest this game', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
       await dlg.locator('[data-fb-say=want]').click();
       assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);
