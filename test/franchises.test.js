@@ -151,6 +151,15 @@ describe('franchises in a library', () => {
     assert.equal((await h.get('/franchises?q=zeta')).items.length, 1);
   });
 
+  test('a series is found by its other names too', async () => {
+    const find = async (q) => (await h.get(`/franchises?q=${q}`)).items.map((x) => x.id);
+    assert.deepEqual(await find('biohazard'), ['resident-evil']);
+    assert.deepEqual(await find('resident'), ['resident-evil']);
+    const l = await h.get('/franchises');
+    assert.deepEqual(l.items.find((x) => x.id === 'resident-evil').aliases, ['Biohazard']);
+    assert.deepEqual(l.items.find((x) => x.name === 'Zeta Quest').aliases, [], 'one that is not curated has none');
+  });
+
   test('a game page knows its franchise, its place and the main games either side', async () => {
     const g = await h.get(`/games/${id.h5}`);
     assert.deepEqual([g.franchise.id, g.franchise.position, g.franchise.of], ['halo', 7, 8]);
