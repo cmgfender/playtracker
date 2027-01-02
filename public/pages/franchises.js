@@ -119,8 +119,7 @@ const FIRST = 36;
 export async function franchises(view, stale) {
   const r = await api('/franchises');
   if (stale()) return;
-  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
-    <div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out${r.launch_days ? `. You were there on launch day for <b class="sl-day">${plural(r.launch_days, 'game')}</b>` : ''}` : 'The series your games belong to'}</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out${r.launch_days ? `. You were there on launch day for <b class="sl-day">${plural(r.launch_days, 'game')}</b>` : ''}` : 'The series your games belong to'}</p></div></div>
     <div id="fr-host"></div>`;
   const host = view.querySelector('#fr-host');
   if (!r.total) {

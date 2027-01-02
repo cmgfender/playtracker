@@ -145,7 +145,7 @@ describe('the iPhone app draws the bars', UI, () => {
     try {
       await h.until((s) => s?.title === 'Library', 'the page is named');
       const s = await h.now();
-      assert.equal(await h.page.locator('.subnav').isVisible(), false);
+      assert.deepEqual(await h.page.locator('.subnav a:visible').allInnerTexts(), ['Games', 'Series', 'Developers']);
       assert.equal(s.tabs.length, 5);
       assert.ok(!s.buttons.some((b) => b.id === 'add'));
     } finally { await h.close(); }

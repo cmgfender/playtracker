@@ -376,7 +376,7 @@ Two things make times better: leave **See when you start and stop playing** on f
 | Page | What it is for |
 |---|---|
 | **Today** | Your last 7 days in a sentence, a pick for tonight, and anything that needs you. **Customize** chooses and orders the cards. |
-| **Library** | Every game, with search, filters, saved views and sorting. Its second tab, **Tidy up**, fixes hours, dates, duplicates and statuses. |
+| **Library** | Every game, with search, filters, saved views and sorting. The tabs beside it, **Series** and **Developers**, show the same games by series and by studio. The **Tidy up** button fixes hours, dates, duplicates and statuses. |
 | **Trophies** | **Trophy case** holds Vestigo's own awards for your play, with the secret trophies. **Achievements** holds the ones from your platforms. |
 | **Activity** | Charts of when you played, and a tab with every session. |
 | **You** | **Insights** (what stands out), **Legends** (the stories of your series, consoles and eras) and **Year in review**. |
@@ -613,7 +613,7 @@ It gets better with two things: ratings (40 or more, and it starts to guess your
 - **Name an era.** **You › Legends › Add an era**. Give it a name and two dates, such as College, September 2008 to June 2012. Vestigo tells you what defined it. It also finds eras in your play and offers them.
 - **Look back at a year or a month.** **You › Year in review**. **Share** makes a picture of it. A game has **Share** in its **⋯** menu.
 - **Follow a maker, a console generation or a trend.** Legends tells your years with Nintendo, the Xbox 360 era or battle royale the same way.
-- **Follow a series.** Open any series in **Legends** to see every game in it, what you've played and what to play next.
+- **Follow a series.** Open any series in **Library › Series** to see every game in it, what you've played and what to play next.
 
 These pages read the dates of your old hours, so do [tutorial 3](#3-set-dates-for-your-old-hours) first.
 

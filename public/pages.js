@@ -32,7 +32,7 @@ export { hourLabel, seriesLabel, seriesName, kpi, hoursVal, emptyState, RARE, fm
 export { addGameModal } from './pages/when.js';
 export { changeToast } from './pages/fix.js';
 export { layoutModal } from './pages/dashboard.js';
-export const pages = { captures, dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, month, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, secrets: secretsPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
+export const pages = { captures, dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, month, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, secrets: secretsPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, developers: (view, stale) => legendPage(view, 'developers', 'all', stale), franchises, you, fixes: fixesPage,
   tidy: tidyPage, tidycheck: checkPage, tidygame: gameCheckupPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };
