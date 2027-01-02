@@ -135,6 +135,14 @@ static partial class Helper {
     foreach (Forms.MenuItem item in items) if (item.Text == title) return item;
     throw new Exception(title);
   }
+  static string TextOf(Payload body) {
+    using (MemoryStream s = new MemoryStream()) {
+      body.WriteTo(s);
+      Require(body.Length == s.Length && s.Length > 0, "content length");
+      using (SHA256 h = SHA256.Create()) Require(Hex(body.Digest()) == Hex(h.ComputeHash(s.ToArray())), "wire digest");
+      return Encoding.UTF8.GetString(s.GetBuffer(), 0, (int)s.Length);
+    }
+  }
   public static void Verify(string address) {
     server = address; key = new string('a',64);
     Options("pcgames");
@@ -160,9 +168,18 @@ static partial class Helper {
     control.Invoke(new Action(delegate { Button(control.ContextMenu.MenuItems, "Resume tracking").PerformClick(); }));
     Require(!paused && !File.Exists(PauseFile), "resume");
     ApplySharing("galaxy", at);
-    Require(played.Count == 0 && !Timing && !Live && !Body(played,null).Contains("watch"), "disabled scope");
+    Require(played.Count == 0 && !Timing && !Live && !TextOf(Body(played,null)).Contains("watch"), "disabled scope");
     Require(!File.ReadAllText(StateFile).Contains("played\t"), "queue still on disk");
-    Thread waiting = new Thread(new ThreadStart(delegate { try { Post("{\"check\":true}"); } catch (Exception) { } }));
+    Payload library = Galaxy.Read();
+    Require(library.Epic && library.Parts.Count >= 20, "large fixture or Epic missing");
+    Payload upload = Body(played, library);
+    foreach (byte[] block in library.Parts) {
+      Require(block.Length < 20000 && upload.Parts.Contains(block), "oversized or copied block");
+    }
+    string wire = TextOf(upload);
+    Require(TextOf(upload) == wire && !wire.Contains("steam_1"), "replay or scope");
+    File.WriteAllText(Path.Combine(Here, "synthetic.json"), wire, new UTF8Encoding(false));
+    Thread waiting = new Thread(new ThreadStart(delegate { try { Post(CheckOnly); } catch (Exception) { } }));
     waiting.IsBackground = true; waiting.Start();
     Require(SpinWait.SpinUntil(delegate { return Interlocked.CompareExchange(ref sending,null,null) != null; }, 8000), "no pending report");
     Thread.Sleep(300);
@@ -186,9 +203,20 @@ class TrayCheck {
     const stalled = http.createServer(req => { req.resume(); });
     await new Promise(resolve => stalled.listen(0, '127.0.0.1', resolve));
     try {
+      galaxy.exec(`WITH RECURSIVE titles(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM titles WHERE n < 12000)
+        INSERT INTO GameTimes SELECT 1, 'gog_test_' || n, n FROM titles`);
       const output = await run(bin, ['http://127.0.0.1:' + stalled.address().port], { timeout: 25_000 });
       assert.match(output, /Tray OK/, output);
-    } finally { stalled.closeAllConnections(); stalled.close(); }
+      const report = JSON.parse(fs.readFileSync(path.join(dir, 'synthetic.json'), 'utf8'));
+      const large = report.times.filter(x => x.key.startsWith('gog_test_'));
+      assert.equal(large.length, 12000);
+      assert.equal(new Set(large.map(x => x.key)).size, 12000);
+      for (const row of large) assert.equal(row.key, 'gog_test_' + row.minutes);
+      assert.equal(report.watch, undefined);
+    } finally {
+      stalled.closeAllConnections(); stalled.close();
+      galaxy.exec("DELETE FROM GameTimes WHERE releaseKey GLOB 'gog_test_*'");
+    }
   });
 
   test('Galaxy-only starts without game detection, a real PC name or a report dump', async () => {

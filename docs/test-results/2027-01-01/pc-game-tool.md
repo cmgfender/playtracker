@@ -16,3 +16,9 @@ The Windows job exercises the compiled helper and resource limits. Linux tests u
 The [first Windows run](https://github.com/cmgfender/playtracker/actions/runs/53218168937/job/164802316159) passed all 11 cases. The executable was 55,808 bytes. With 138 processes, private memory was 36.35 MiB and CPU averaged 3.1 ms per look. This is a measurement on one runner, with the test interval shortened to two seconds.
 
 A pending request could hold Quit or Pause until timeout. Cancel the request when the player changes permissions, pauses or quits. Refresh the tray when status changes without an extra polling timer. Drop the history of unrelated paths, only collect optional app names when enabled, and clear the game index on pause. Added an isolated Windows check exercising the menu callbacks with a stalled local server.
+
+### Memory · Galaxy reports
+
+The previous upload built four table strings, concatenated them into one large string, copied that into a second report, encoded it separately to sign and send, then buffered the request. Keep UTF-8 blocks, flushing between rows at 16 KiB. Hash and write the same blocks with an exact content length. A retry can reuse the snapshot. The helper does not truncate an unusually long field.
+
+Local Node 26 checked 89 cases across the helper, Galaxy, PC and associated suites. All passed. The platform-specific scripts require separate runners. The Windows test now reads 12,000 additional synthetic titles, checks shared block identity, byte count, digest, replay, store filtering and JSON row integrity. Only the disposable Windows job installs the helper. Use private bytes for comparisons. Windows can trim the working set independently.

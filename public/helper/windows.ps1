@@ -76,6 +76,31 @@ static class Win {
 }
 
 // ---------- GOG Galaxy's own record, read with the SQLite that is part of Windows ----------
+// An upload can span thousands of titles. Keep one set of UTF-8 blocks for signing,
+// sending and retrying. A small status check doesn't need an entire block.
+sealed class Payload {
+  public readonly List<byte[]> Parts = new List<byte[]>();
+  public long Length { get; private set; }
+  public bool Epic;
+  public Payload(string text) { Add(text); }
+  public void Add(string text) {
+    byte[] part = Encoding.UTF8.GetBytes(text);
+    if (part.Length == 0) return;
+    Parts.Add(part); Length += part.Length;
+  }
+  public void Append(Payload other) { Parts.AddRange(other.Parts); Length += other.Length; }
+  public void WriteTo(Stream output) {
+    foreach (byte[] part in Parts) output.Write(part, 0, part.Length);
+  }
+  public byte[] Digest() {
+    using (SHA256 hash = SHA256.Create()) {
+      foreach (byte[] part in Parts) hash.TransformBlock(part, 0, part.Length, null, 0);
+      hash.TransformFinalBlock(new byte[0], 0, 0);
+      return hash.Hash;
+    }
+  }
+}
+
 sealed class Galaxy : IDisposable {
   const string Lib = "winsqlite3";
   [DllImport(Lib)] static extern int sqlite3_open_v2(byte[] file, out IntPtr db, int flags, IntPtr vfs);
@@ -107,33 +132,38 @@ sealed class Galaxy : IDisposable {
     // (every question below is answered from one moment of a file Galaxy may be writing to)
     Check(sqlite3_exec(db, Z("BEGIN"), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero));
   }
-  string Rows(string sql, params string[] names) {
+  void Rows(Payload data, string label, string sql, params string[] names) {
     IntPtr st;
     if (sqlite3_prepare_v2(db, Z(sql), -1, out st, IntPtr.Zero) != 0) throw Problem();
     try {
-      StringBuilder o = new StringBuilder("["); int step;
+      StringBuilder o = new StringBuilder(label).Append('['); int step; bool first = true;
       while ((step = sqlite3_step(st)) == 100) {
-        o.Append(o.Length == 1 ? "{" : ",{");
+        o.Append(first ? "{" : ",{"); first = false;
         for (int i = 0; i < names.Length; i++) {
           IntPtr p = sqlite3_column_text(st, i);
-          Json.Add(o, i == 0, names[i], p == IntPtr.Zero ? null : Text(p, sqlite3_column_bytes(st, i)));
+          string value = p == IntPtr.Zero ? null : Text(p, sqlite3_column_bytes(st, i));
+          if (names[i] == "key" && value != null && value.StartsWith("epic_", StringComparison.Ordinal)) data.Epic = true;
+          Json.Add(o, i == 0, names[i], value);
         }
         o.Append('}');
+        if (o.Length >= 16384) { data.Add(o.ToString()); o.Clear(); }
       }
       if (step != 101) throw Problem();
-      return o.Append(']').ToString();
+      data.Add(o.Append(']').ToString());
     } finally { sqlite3_finalize(st); }
   }
   static string Own(string c) { return "(" + c + " LIKE 'gog\\_%' ESCAPE '\\' OR " + c + " LIKE 'epic\\_%' ESCAPE '\\')"; }
-  string Tables() {
+  Payload Tables() {
     string played = "(SELECT releaseKey FROM GameTimes WHERE minutesInGame > 0 AND " + Own("releaseKey") + " UNION SELECT gameReleaseKey FROM LastPlayedDates WHERE " + Own("gameReleaseKey") + ")";
-    return "\"times\":" + Rows("SELECT CAST(userId AS TEXT), releaseKey, minutesInGame FROM GameTimes WHERE minutesInGame > 0 AND " + Own("releaseKey") + " ORDER BY 1, 2", "user", "key", "minutes")
-      + ",\"played\":" + Rows("SELECT CAST(userId AS TEXT), gameReleaseKey, lastPlayedDate FROM LastPlayedDates WHERE " + Own("gameReleaseKey") + " ORDER BY 1, 2", "user", "key", "at")
-      + ",\"names\":" + Rows("SELECT CAST(p.userId AS TEXT), p.releaseKey, t.type, p.value FROM GamePieces p JOIN GamePieceTypes t ON t.id = p.gamePieceTypeId WHERE t.type IN ('title', 'originalTitle') AND p.releaseKey IN " + played + " ORDER BY 2, 3, 1", "user", "key", "type", "value")
-      + ",\"extras\":" + Rows("SELECT releaseKey FROM ReleaseProperties WHERE isDlc = 1 AND releaseKey IN " + played + " ORDER BY 1", "key");
+    Payload data = new Payload("");
+    Rows(data, "\"times\":", "SELECT CAST(userId AS TEXT), releaseKey, minutesInGame FROM GameTimes WHERE minutesInGame > 0 AND " + Own("releaseKey") + " ORDER BY 1, 2", "user", "key", "minutes");
+    Rows(data, ",\"played\":", "SELECT CAST(userId AS TEXT), gameReleaseKey, lastPlayedDate FROM LastPlayedDates WHERE " + Own("gameReleaseKey") + " ORDER BY 1, 2", "user", "key", "at");
+    Rows(data, ",\"names\":", "SELECT CAST(p.userId AS TEXT), p.releaseKey, t.type, p.value FROM GamePieces p JOIN GamePieceTypes t ON t.id = p.gamePieceTypeId WHERE t.type IN ('title', 'originalTitle') AND p.releaseKey IN " + played + " ORDER BY 2, 3, 1", "user", "key", "type", "value");
+    Rows(data, ",\"extras\":", "SELECT releaseKey FROM ReleaseProperties WHERE isDlc = 1 AND releaseKey IN " + played + " ORDER BY 1", "key");
+    return data;
   }
   /** The names, minutes and last play of your GOG and Epic games, as JSON. Other stores stay here. */
-  public static string Read() {
+  public static Payload Read() {
     try { using (Galaxy g = new Galaxy(File_, true)) return g.Tables(); } catch (InvalidOperationException) { }
     // A file that can't be read where it is (a folder this user can't write to): a copy of it, gone again at once
     string copy = Path.Combine(Path.GetTempPath(), "vestigo-" + Guid.NewGuid().ToString("N"));
@@ -449,7 +479,9 @@ static class Helper {
   static Dictionary<uint, string> known = new Dictionary<uint, string>();
   static List<Proc> procs = new List<Proc>();
   static uint session; static long listed, looked, sentAt, tryAt, readAt; static int failed;
-  static bool newProgram, galaxyOpen, due, whole; static string galaxyMark = "", galaxyText;
+  static bool newProgram, galaxyOpen, due, whole; static string galaxyMark = "";
+  static Payload pendingGalaxy;
+  static readonly Payload Unchanged = new Payload("\"same\":true"), CheckOnly = new Payload("{\"check\":true}");
 
   static void Look(long now) {
     // A program nobody saw before, and the list of games is a while old: it may be a new game
@@ -543,12 +575,15 @@ static class Helper {
   }
 
   // ---------- telling Vestigo ----------
-  static string Body(List<Play> over, string galaxy) {
+  static Payload Body(List<Play> over, Payload galaxy) {
     StringBuilder o = new StringBuilder("{\"pc\":");
     Json.Quote(o, SendName ? Regex.Replace(Environment.MachineName, "[^A-Za-z0-9._-]", "") : "Windows PC").Append(",\"now\":").Append(Now());
     Json.Add(o, false, "share", share);
-    if (galaxy != null) o.Append(',').Append(galaxy);
-    if (!Timing) return o.Append('}').ToString();
+    if (galaxy != null) o.Append(',');
+    Payload data = new Payload(o.ToString());
+    if (galaxy != null) data.Append(galaxy);
+    if (!Timing) { data.Add("}"); return data; }
+    o.Clear();
     o.Append(",\"watch\":{\"sessions\":[");
     for (int i = 0; i < over.Count; i++) One(o, i, over[i], true);
     o.Append("],\"playing\":["); int n = 0;
@@ -556,7 +591,8 @@ static class Helper {
     o.Append(']');
     string user = over.Exists(OnSteam) || (Live && playing.Exists(OnSteam)) ? Games.SteamUser() ?? steamUser : null;
     if (user != null) Json.Add(o, false, "steam_user", steamUser = user);
-    return o.Append("}}").ToString();
+    data.Add(o.Append("}}").ToString());
+    return data;
   }
   static string steamUser; static bool OnSteam(Play p) { return p.Store == "steam"; }
   static void One(StringBuilder o, int i, Play p, bool over) {
@@ -578,22 +614,23 @@ static class Helper {
     quit = true;
     CancelReport();
   }
-  static Answer Post(string body, bool installing = false) {
+  static Answer Post(Payload body, bool installing = false) {
     number = Math.Max(number + 1, Now()); if (!installing) Save(); // (a number is never used twice, even if this stops right here)
-    string n = number.ToString(), sum = Sha(body);
+    string n = number.ToString(), sum = Hex(body.Digest());
     HttpWebRequest r = (HttpWebRequest)WebRequest.Create(server + Report);
+    r.AllowWriteStreamBuffering = false; r.ContentLength = body.Length;
     r.Method = "POST"; r.ContentType = "application/json"; r.UserAgent = "Vestigo-PC-Game-Tool"; r.AllowAutoRedirect = false; r.KeepAlive = false;
     r.Timeout = r.ReadWriteTimeout = 60000; r.ServicePoint.Expect100Continue = false;
     r.Headers["Authorization"] = "Vestigo1 " + Sha("id:" + key).Substring(0, 16) + ":" + n + ":" + sum + ":" + Sign("POST", Report, n, sum);
     Interlocked.Exchange(ref sending, r);
     try {
       if (paused || quit || Interlocked.CompareExchange(ref requested, null, null) != null) throw new Problem("Report cancelled.");
-      return SendReport(r, Encoding.UTF8.GetBytes(body), n);
+      return SendReport(r, body, n);
     } finally { Interlocked.CompareExchange(ref sending, null, r); }
   }
-  static Answer SendReport(HttpWebRequest r, byte[] bytes, string n) {
+  static Answer SendReport(HttpWebRequest r, Payload body, string n) {
     HttpWebResponse a;
-    try { using (Stream s = r.GetRequestStream()) s.Write(bytes, 0, bytes.Length); a = (HttpWebResponse)r.GetResponse(); }
+    try { using (Stream s = r.GetRequestStream()) body.WriteTo(s); a = (HttpWebResponse)r.GetResponse(); }
     catch (WebException e) {
       a = e.Response as HttpWebResponse;
       if (a == null) { Exception why = e; while (why.InnerException != null) why = why.InnerException; throw new Problem("Vestigo did not answer at " + server + ". " + why.Message); }
@@ -609,24 +646,24 @@ static class Helper {
   static void Tell(long now) {
     bool on = Live && playing.Exists(delegate(Play p) { return p.End == 0; });
     if (!(due || (!held && played.Count > 0) || now - sentAt >= look * (on ? 10000L : 20000L)) || now < tryAt) return;
-    string galaxy = null, sum = galaxySent, unread = "";
+    Payload galaxy = null; string sum = galaxySent, unread = "";
     if (!held && Library && File.Exists(Galaxy.File_)) {
-      galaxy = "\"same\":true";
+      galaxy = Unchanged;
       // Galaxy's record is only read when it changed, and no more often than every ten minutes. What was seen goes
       // ahead of it: Vestigo then knows when the minutes it brings were played.
       string mark = Galaxy.Mark();
       if (played.Count == 0 && (whole || (mark != galaxyMark && now - readAt >= look * 20000L))) {
         galaxyMark = mark; readAt = now;
-        try { galaxyText = Galaxy.Read(); galaxyEpic = galaxyText.Contains("\"key\":\"epic_"); }
-        catch (Exception e) { galaxyText = null; unread = " GOG Galaxy's record could not be read: " + e.Message; } // (the rest still goes)
+        try { pendingGalaxy = Galaxy.Read(); galaxyEpic = pendingGalaxy.Epic; }
+        catch (Exception e) { pendingGalaxy = null; unread = " GOG Galaxy's record could not be read: " + e.Message; } // (the rest still goes)
       }
-      if (galaxyText != null) { sum = Sha(galaxyText); if (sum != galaxySent || whole) galaxy = galaxyText; else galaxyText = null; }
+      if (pendingGalaxy != null) { sum = Hex(pendingGalaxy.Digest()); if (sum != galaxySent || whole) galaxy = pendingGalaxy; else pendingGalaxy = null; }
     }
     List<Play> over = played.GetRange(0, Math.Min(200, played.Count)); bool whole_ = whole;
     if (!held && Library && !Timing && (galaxy == null || unread.Length > 0)) {
       status = "Galaxy unavailable"; sentAt = now; due = false; return;
     }
-    string body = held ? "{\"check\":true}" : Body(over, galaxy);
+    Payload body = held ? CheckOnly : Body(over, galaxy);
     due = false; sentAt = now;
     Answer a = null; string problem = null;
     if (paused || quit || Interlocked.CompareExchange(ref requested, null, null) != null) return;
@@ -649,7 +686,7 @@ static class Helper {
         return;
       }
       played.RemoveRange(0, over.Count);
-      if (galaxy != null && galaxy == galaxyText) { galaxySent = sum; galaxyText = null; whole = false; }
+      if (galaxy != null && galaxy == pendingGalaxy) { galaxySent = sum; pendingGalaxy = null; whole = false; }
       if (a.Text.Contains("\"send_all\":true") && !whole_) { whole = true; due = true; }
       if (whole && Library && galaxy != null && unread == "") due = true;
       status = unread == "" ? "Sent at " + DateTime.Now.ToShortTimeString() : "Galaxy not available";
@@ -689,14 +726,14 @@ static class Helper {
     if (Games.Extra.Count > 0 && Timing && !Games.Custom) Options(share + ",custom");
     key = Sha(token);
     if (Timing) Games.List();
-    string galaxy = null;
+    Payload galaxy = null;
     if (Library && !Timing && !File.Exists(Galaxy.File_)) throw new Problem("GOG Galaxy was not found. Sign in to Galaxy first, or choose a file import in Vestigo.");
     if (Library && File.Exists(Galaxy.File_)) { Console.WriteLine("Reading your play time from GOG Galaxy..."); galaxy = Galaxy.Read(); }
     Answer a = Post(Body(played, galaxy), true);
     if (a.Status == 401 || (a.Genuine && a.Status == 410)) throw new Problem("This line is not complete, or this PC was disconnected since. Make a new line in Vestigo, under Accounts.");
     if (a.Status != 200) throw new Problem(Said(a));
     if (!a.Genuine) throw new Problem("The answer from " + server + " was changed on its way here, so nothing was set up.");
-    if (galaxy != null) galaxySent = Sha(galaxy);
+    if (galaxy != null) galaxySent = Hex(galaxy.Digest());
     SaveSettings(); Save(); File.Delete(HoldFile); Log("Set up.");
     try { File.Delete(Path.Combine(Here, "last-sent.json")); } catch (IOException) { }
     foreach (Match m in Regex.Matches(a.Text, "\"platform\":\"(gog|epic)\",\"games\":(\\d+)")) Console.WriteLine("  " + (m.Groups[1].Value == "gog" ? "GOG" : "Epic") + ": " + m.Groups[2].Value + " played games from Galaxy");
@@ -762,7 +799,7 @@ static class Helper {
             (p.Store == "folder" && ((folders && !Games.Folders) || (custom && !Games.Custom)));
         });
       }
-      if (!Library) { whole = false; galaxyText = null; galaxyEpic = false; }
+      if (!Library) { whole = false; pendingGalaxy = null; galaxyEpic = false; }
       else { galaxyMark = ""; readAt = 0; }
       due = true; tryAt = 0; Save();
     } catch (Exception e) {
@@ -862,7 +899,7 @@ static class Helper {
   static void StopTiming(long at, bool discard = false) {
     foreach (Proc p in procs) Win.CloseHandle(p.Handle);
     procs.Clear(); known.Clear(); Games.Clear(); before.Clear(); steamUser = null;
-    galaxyText = null;
+    pendingGalaxy = null;
     if (discard) { playing.Clear(); played.Clear(); }
     foreach (Play p in playing) {
       p.End = p.End > 0 ? Math.Min(p.End, at) : at;
