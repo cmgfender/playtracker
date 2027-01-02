@@ -48,6 +48,7 @@ import { vibeText } from './vibes.js';
 import { reviewsFor } from './steamreviews.js';
 import { askGames, sessionRequest, libraryFacts, playsWith, WHO } from './ask-games.js';
 import { seriesSteps, afterText, isLiked, beforeSequel } from './suggest-order.js';
+import { startHabits, preferStarts } from './suggest-starts.js';
 import { usualNow } from './suggest-usual.js';
 import { BRAND } from '../brand.js';
 
@@ -697,13 +698,29 @@ export function suggest(db, opts = {}) {
       while (j < pool.length - 1 && (r -= pool[j].score ** 2) > 0) j++;
       picks.push(pool.splice(j, 1)[0]);
     }
-  } else picks = VARIED.has(mode) && !asked && ahead?.ranks ? varied(db, scored, count) : scored.slice(0, count);
+  } else {
+    // Use the same shortlist at every page size. Only a new start without a
+    // specific search can use a pattern from the player's earlier first choices.
+    const habits = mode === 'new' && !asked && scored.length >= 2 ? startHabits(db, rows, now) : null;
+    const size = habits ? 11 : count;
+    picks = VARIED.has(mode) && !asked && ahead?.ranks ? varied(db, scored, size) : scored.slice(0, size);
+    if (habits) {
+      preferStarts(db, picks, habits, fb);
+      picks = picks.slice(0, count);
+    }
+  }
 
   // the forecast first shown for a game, kept so the stars you give later can grade it: the one test
   // it cannot have peeked at. (No answer reads it but the grade, so it leaves kept answers alone.)
   if (!opts.taste) try {
     const keep = db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)');
-    for (const c of picks) if (c.forecast) unmemoized(db, keep.run(c.g.id, c.forecast.value, ahead.usual, now));
+    // A guess can help on a second try, but it isn't evidence about a first start.
+    // Check the other editions as well, including short trials below the usual two-hour threshold.
+    for (const { g, forecast } of picks) {
+      if (!forecast || !g.work || rows.some((r) => r.work === g.work && !twoGames(r, g)
+          && (r.is_played || r.minutes || r.lp || r.ach_unlocked || r.rating != null))) continue;
+      unmemoized(db, keep.run(g.id, forecast.value, ahead.usual, now));
+    }
   } catch { /* a library opened read-only: nothing is kept */ }
   // what a game you barely know is, in a sentence
   const about = new Map(db.prepare('SELECT game_id, summary FROM game_meta WHERE summary IS NOT NULL AND game_id IN (SELECT value FROM json_each(?))')
