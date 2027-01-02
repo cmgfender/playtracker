@@ -42,6 +42,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const keepEntry = db.prepare('UPDATE entries SET play_count = COALESCE(?, play_count), meta = ? WHERE id = ? AND (play_count IS NOT COALESCE(?, play_count) OR meta IS NOT ?)');
   // when the total was last read: where the next session's window starts (no cached answer reads it)
   const checkedEntry = db.prepare('UPDATE entries SET last_synced_at = ? WHERE id = ?');
+  const checkedEntries = db.prepare('UPDATE entries SET last_synced_at = ? WHERE id IN (SELECT value FROM json_each(?))');
   const insSnap = db.prepare('INSERT INTO snapshots(entry_id, sync_id, taken_at, playtime_min) VALUES (?, ?, ?, ?)');
   // Imported copies of this platform's games (a restored export, a spreadsheet, GameTrack) that
   // a newly synced entry takes over, so linking an account joins your data instead of doubling it.
@@ -349,7 +350,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     toInfer.add(entry.id);
   };
 
-  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, beganAt, endBefore, firstSyncAt, trackedFromStart, history, current };
+  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, checkedEntries, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, beganAt, endBefore, firstSyncAt, trackedFromStart, history, current };
 }
 
 /**
