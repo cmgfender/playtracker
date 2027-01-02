@@ -45,7 +45,7 @@ test('hidden genre and maker sections stay out of Legends and saved links offer 
   await s.ok('/settings',{method:'PUT',body:{hide_info:'genres'}});
   await visit('/legends');
   assert.equal(await list.count(),0);
-  for (const path of ['/legend/genre/puzzle','/legend/maker/nintendo']) {
+  for (const path of ['/legend/genre/puzzle','/legend/maker/nintendo','/legend/developers/all','/legend/developer/d-nintendo%20epd']) {
     await visit(path);
     assert.equal(await page.locator('#view a[href="/settings#show"]').count(),1);
     assert.doesNotMatch(await page.locator('#view').innerText(),/Nintendo|Puzzle games/);
@@ -53,5 +53,27 @@ test('hidden genre and maker sections stay out of Legends and saved links offer 
   await s.ok('/settings',{method:'PUT',body:{hide_info:''}});
   await visit('/legends');
   assert.equal(await list.count(),2);
+  assert.deepEqual(h.rec.pageErrors,[]);
+});
+
+test('on a phone find a developer, explore play order and return to the directory', {skip:skipReason || false}, async t => {
+  const s = await tagged(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const h = await openPage(browser,s.origin,{viewport:PHONE});
+  t.after(() => h.close());
+  const {page} = h;
+  await page.goto(s.origin+'/legends');
+  await page.locator('#view a[href="/legend/developers/all"]').click();
+  const find = page.locator('#dev-find');
+  await find.fill('nowhere');
+  assert.equal(await page.locator('#dev-cards a').count(),0);
+  await find.fill('ePd');
+  await page.locator('#dev-cards a').click();
+  await page.locator('#dev-order').selectOption('first_day');
+  assert.match(await page.locator('#lg-games a').first().innerText(),/Orchard 1/);
+  assert.equal(await page.locator('#lg-games a').count(),5);
+  await page.locator('#view a[href="/legend/developers/all"]').click();
+  await find.waitFor();
   assert.deepEqual(h.rec.pageErrors,[]);
 });
