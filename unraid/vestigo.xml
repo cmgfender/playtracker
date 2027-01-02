@@ -26,7 +26,35 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.3.2 (2026-12-31)&#xD;
+  <Changes>### 1.3.3 (2027-01-02)&#xD;
+- GOG, Epic and other PC games, studio pages, a new Achievements page and a clearer What should I play, with faster pages and syncs.&#xD;
+- Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
+#### PC games&#xD;
+- Vestigo PC Game Tool (Alpha) is a small program for your PC. It sends the hours GOG Galaxy, Heroic and Lutris already keep, and on Windows it can time games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft and no store. Set it up in Accounts, under GOG, Epic Games or PC games. You choose what it shares and can pause it. Check your first few sessions.&#xD;
+- GOG hours can also come once from a Galaxy, Heroic or Lutris file, with nothing to install.&#xD;
+#### Studios, series and search&#xD;
+- Developers have pages like series do: their best-known games, which you have played, what to play next and your hours over the years. Series and Developers are tabs in the Library, and Tidy up is a button beside them.&#xD;
+- Series and studios are found by their other names, such as GTA or 343 Industries. Search works without accents, marks or spaces.&#xD;
+#### Achievements and trophies&#xD;
+- Achievements shows your unlocks by year and narrows to one platform. Completion is now the average over games where you have at least one unlock.&#xD;
+- Three more secret trophies make 603.&#xD;
+#### What should I play?&#xD;
+- It understands more everyday requests, such as low energy or nothing scary, and fits phones better.&#xD;
+#### Old games&#xD;
+- Say when you played by season, holiday or the months after launch, and see the dates and hours before you save. Long lists save about seven times faster.&#xD;
+#### Discord and Fluxer&#xD;
+- Finished games and notifications arrive as cards with the cover. Fluxer is new.&#xD;
+#### Fixes&#xD;
+- Nintendo play that arrives late stays on the evenings you played. Repeated or broken answers from Nintendo, Xbox, Steam and PlayStation no longer distort recent play.&#xD;
+- Undo after a rating leaves a newer one alone. The game you are playing shows its time for the past seven days.&#xD;
+- Household sign-in and recovery are clearer, and a slow server no longer signs you out while you unlock.&#xD;
+- Floppy gets dates moved by one day, and dates you changed there are kept.&#xD;
+- One wrong date no longer stops the Home Assistant dashboard.&#xD;
+- In January, the year widget keeps last year until you play something.&#xD;
+#### Speed and memory&#xD;
+- A sync that finds nothing new is about three times faster. Accounts, achievement charts and secret trophies answer faster after you play.&#xD;
+- Small servers with large libraries no longer run out of memory.&#xD;
+### 1.3.2 (2026-12-31)&#xD;
 - One game, one page, on every console. Remember old games made a second page for a game you already had on another console, such as Assassin's Creed II on Steam and again on Xbox 360. Your play now goes on the page you have.&#xD;
 - Pages split that way before are joined the first time 1.3.2 starts. Hours you typed take the place of hours guessed from Xbox achievements, so they count once. Each one is in Recent fixes, with Undo.&#xD;
 - A game typed in by hand for another console, two consoles picked together, and an account you link later join the same page too.&#xD;

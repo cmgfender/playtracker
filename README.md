@@ -16,7 +16,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 **New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
 
-**Updating?** See [what's new in 1.3.2](#whats-new-in-132). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
+**Updating?** See [what's new in 1.3.3](#whats-new-in-133). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Use it with your server, or with a library on your iPhone or iPad. The paywalls are removed: every feature is open, on Apple TV too. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
@@ -24,7 +24,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | | |
 |---|---|
-| **Start** | [What's new in 1.3.2](#whats-new-in-132) · [in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
+| **Start** | [What's new in 1.3.3](#whats-new-in-133) · [in 1.3.2](#whats-new-in-132) · [in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
 | **Learn** | [How it all works](#how-it-all-works) · [Tutorials](#tutorials) · [When something looks wrong](#when-something-looks-wrong) · [Every setting](#every-setting) · [FAQ](#faq) |
 | **Bring in your play** | [Connecting platforms](#connecting-platforms) · [Importing history](#importing-history) · [Screenshots and clips](#screenshots-and-clips) |
 | **How it decides** | [Your existing playtime](#smart-handling-of-your-existing-playtime) · [How sessions are computed](#how-sessions-are-computed) · [IGDB](#game-metadata-from-igdb-optional) · [Steam reviews](#steam-reviews) |
@@ -32,6 +32,20 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 | **Run it** | [Configuration](#configuration) · [Logs and diagnostics](#logging-errors--diagnostics) · [Big libraries](#big-libraries) · [Small machines](#small-machines) · [Development](#development) |
 | **The apps** | [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Help test them](#help-test-ios-and-apple-tv) |
 | **More guides** | [Households](docs/HOUSEHOLDS.md) · [Remember old games](docs/REMEMBER.md) · [What each platform reports](docs/PLATFORMS.md) · [Privacy](docs/PRIVACY.md) |
+
+## What's new in 1.3.3
+
+| New | What it does |
+|---|---|
+| **GOG, Epic and other PC games** | **Vestigo PC Game Tool (Alpha)**, a small program on your Windows PC, Linux PC or Steam Deck, sends the hours your launchers keep. On Windows it can also time games from Battle.net, EA, Ubisoft, Riot and more. Set it up in **Accounts** ([what it reads and sends](docs/PLATFORMS.md)) |
+| **Studio pages** | Developers have pages like series do. **Series** and **Developers** are tabs in the Library |
+| **A new Achievements page** | Your unlocks year by year, for one platform or all of them |
+| **What should I play?** | Understands more everyday requests, such as "low energy" or "nothing scary", and fits phones better |
+| **Dates for old games** | Say when by season, holiday or the months after launch, and see the dates and hours before you save |
+| **Discord and Fluxer cards** | A finished game arrives with its cover, hours and rating |
+| **More places to install from** | TrueCharts and Dokploy now have Vestigo ([other ways to install](#other-ways-to-install)) |
+
+Pages and syncs are faster, small servers with large libraries no longer run out of memory, and play that Nintendo reports late stays on the evenings you played. The full list is in **System › Release notes** in the app.
 
 ## What's new in 1.3.2
 
@@ -287,6 +301,14 @@ docker run -d --name vestigo -p 7720:7720 --restart unless-stopped \
 ```
 
 There's also a [`docker-compose.yml`](docker-compose.yml).
+
+### Other ways to install
+
+Vestigo is also in these app catalogs. They package it themselves, so a new version can take a few days to arrive.
+
+- **TrueNAS:** open **Apps → Discover Apps** and search for **Vestigo**.
+- **Dokploy:** create a service from a **Template** and choose **Vestigo**.
+- **Kubernetes:** the [Vestigo chart](https://truecharts.org/charts/incubator/vestigo) from TrueCharts.
 
 ### Try it without accounts
 
@@ -1425,7 +1447,7 @@ A free, open-source, self-hosted game playtime tracker. It reads your lifetime p
 Open **Apps** in the Unraid web UI, search for **Vestigo** and click **Install** ([Community Apps listing](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6)). No fields need changing. Then open the WebUI on port 7720.
 
 **Can I run it without Unraid?**
-Yes. Any machine with Docker works: see [Docker](#docker). It is a single container with no database server.
+Yes. Any machine with Docker works: see [Docker](#docker). It is a single container with no database server. TrueNAS, Dokploy and TrueCharts have it in their catalogs too: see [other ways to install](#other-ways-to-install).
 
 **Does it track Nintendo Switch playtime?**
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
