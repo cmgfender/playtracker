@@ -68,6 +68,8 @@ const clock = [
 ];
 
 const stopwatch = [
+  ['sideB','Side B','Flip the tape. The track lengths sound familiar.','In one day, play A, B, B, A in consecutive timed sessions. Mirror the first two lengths in reverse, with two different games and lengths.'],
+  ['stationBreak','Top of the hour','The station changed, but the minute hand never missed a beat.','Fill one clock hour with two different games. Start on the hour and hand off without a gap or overlap.'],
   ['quick', 'Quick save', 'In, saved and out again.', 'Play a timed session lasting exactly 5 recorded minutes.'],
   ['almost', 'One minute short', 'So close to a full lap of the clock.', 'Play a timed session lasting exactly 59 recorded minutes.'],
   ['century', 'Triple digits', 'The minute counter needed one more column.', 'Play a timed session lasting exactly 100 recorded minutes.'],
@@ -138,6 +140,7 @@ const variety = [
 ];
 
 const words = [
+  ['partySpell','Role call','Your party spelled out its favourite genre.','Start three different games in a row on one day, with timed sessions whose titles begin R, P, G in that order.'],
   ['alphabet', 'From A to Z', 'At opposite ends of the shelf.', 'Play a game starting with A and one starting with Z on the same day.'],
   ['echo', 'Triple letter score', 'The same letter opens three doors.', 'Play three different games whose titles start with the same letter on one day.'],
   ['abc', 'First steps', 'The opening of the alphabet, side by side.', 'Play three games starting with A, B and C on one day.'],
