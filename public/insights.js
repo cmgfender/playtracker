@@ -639,10 +639,21 @@ registerChart('erastrip', ({ eras: reigns, from, to, through }, opts, box) => {
   let marks = `<rect class="era-track" x="0" y="0" width="${r1(W)}" height="${H}" rx="8"/>`;
   // the rest of the year (Year in review): months still to come
   if (monthNo(to) < last) marks += `<rect class="era-future" x="${r1(x0(to) + mw + gap / 2)}" y="0.5" width="${r1((last - monthNo(to)) * mw - gap)}" height="${H - 1}" rx="7"/>`;
-  for (const e of eras) {
-    // (by year, a year that has only begun would be a sliver nobody can press: it takes a little of the year before)
-    const w = Math.max(yearly ? 5 : 1, e.months * mw - gap);
-    const x = Math.max(0, Math.min(x0(e.from) + gap / 2, W - gap / 2 - w));
+  // Give partial years room by moving shared edges, never by covering a neighbour.
+  // Reserve room for the years still to draw. On very narrow strips lose the gaps first.
+  const step = Math.min(6, W / Math.max(1, eras.length));
+  const inset = Math.max(0, step - 5) / 2;
+  let edge = 0;
+  for (const [i, e] of eras.entries()) {
+    let x = x0(e.from) + gap / 2;
+    let w = Math.max(1, e.months * mw - gap);
+    if (yearly) {
+      const right = W - (eras.length - i - 1) * step;
+      const next = Math.min(right, Math.max(edge + step, x0(e.to) + mw));
+      x = r1(edge + inset);
+      w = r1(next - inset) - x;
+      edge = next;
+    }
     const rect = `x="${r1(x)}" y="0" width="${r1(w)}" height="${H}" rx="${r1(Math.min(7, w / 3))}"`;
     const tip = esc(yearly ? yearTip(e) : eraTip(e));
     if (e.kind === 'break') {
