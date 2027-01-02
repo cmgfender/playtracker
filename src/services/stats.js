@@ -9,7 +9,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 
 import { finishedIn, undatedFinished } from './statusdates.js';
 import { gameTotals } from './play-months.js';
-import { HttpError } from '../util.js';
+import { HttpError, scanRows } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -275,14 +275,52 @@ export function sittingParts(db, key, read) {
  * as these stand. The two come one after the other, so a group with days in both has a row of each: only for
  * a query whose groups are of one month at most, or a caller that adds the rows up.
  */
-export function playRange(db, alias, opts, sql) {
-  const ask = (o) => { const f = filter(alias, o); return [sql(f.sql), f.args]; };
+export function* playRange(db, alias, opts, sql) {
   const past = SMALL || opts.gameId || opts.accountId ? null : partOf(db, 'past');
   const since = past && cacheOf(db).state.get().since;
-  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) { const [q, args] = ask(opts); return playRows(db, q, ...args); }
-  const [q, args] = ask({ ...opts, toDay: dayKey(parseDay(since) - DAY) });
-  const [late, lateArgs] = ask({ ...opts, fromDay: since });
-  return [...keptWhile(db, 'past', `rows:${q}:${JSON.stringify(args)}`, () => db.prepare(q).all(...args)), ...playRows(db, late, ...lateArgs)];
+  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) {
+    yield* rangeRows(db, partOf(db, 'play'), sql, filter(alias, opts));
+    return;
+  }
+  yield* rangeRows(db, past, sql, filter(alias, { ...opts, toDay: dayKey(parseDay(since) - DAY) }));
+  yield* rangeRows(db, partOf(db, 'play'), sql, filter(alias, { ...opts, fromDay: since }));
+}
+
+// The older half can contain years of game-by-month rows. Stream both halves and only
+// publish a complete, small answer. Breaking out of a report closes SQLite's iterator.
+function* rangeRows(db, cache, sql, from) {
+  const query = sql(from.sql);
+  const key = `range:${query}:${JSON.stringify(from.args)}`;
+  if (OTHER_TABLES.test(query)) cache = null;
+  const hit = cache?.get(key);
+  if (hit) { yield* hit; return; }
+  let keep = cache ? [] : null;
+  for (const row of scanRows(db, query, ...from.args)) {
+    if (keep && keep.length + 1 >= RANGE_LIMIT) keep = null;
+    if (keep) keep.push(FREEZE ? deepFreeze(row) : row);
+    yield row;
+  }
+  if (keep) keepRange(cache, key, keep);
+}
+
+// A library-wide aggregate can have a few thousand games. Re-reading it for
+// every page uses more memory than keeping it. Share a row budget across date
+// ranges in each generation so changing filters cannot fill all 300 slots
+// with thousands of rows apiece.
+const RANGE_LIMIT = SMALL ? 501 : 5000;
+const RANGE_BUDGET = SMALL ? 2000 : 20000;
+function keepRange(cache, key, rows) {
+  let count = rows.length;
+  for (const [name, value] of cache) if (typeof name === 'string' && name.startsWith('range:')) count += value.length;
+  if (count > RANGE_BUDGET) {
+    for (const [name, value] of cache) {
+      if (typeof name !== 'string' || !name.startsWith('range:')) continue;
+      cache.delete(name);
+      count -= value.length;
+      if (count <= RANGE_BUDGET) break;
+    }
+  }
+  remember(cache, key, FREEZE ? Object.freeze(rows) : rows);
 }
 
 const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
