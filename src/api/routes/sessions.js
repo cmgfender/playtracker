@@ -307,6 +307,10 @@ export function register(r, app, ctx) {
     const kind = q.kind || 'play';
     if (kind !== 'all') { where.push('s.kind = ?'); args.push(kind); }
     if (q.include_excluded !== 'true') where.push('s.entry_id NOT IN (SELECT id FROM entries WHERE excluded = 1)');
+    // Calendar needs the visible page itself. A separately paged hidden list can
+    // omit titles, and a hidden session must not consume a slot in this page.
+    const visibleOnly = q.visible_only === 'true';
+    if (visibleOnly) where.push('s.entry_id NOT IN (SELECT e.id FROM entries e JOIN games g ON g.id = e.game_id WHERE g.hidden = 1)');
     if (q.game_id) { where.push('s.entry_id IN (SELECT id FROM entries WHERE game_id = ?)'); args.push(toInt(q.game_id)); }
     if (q.platform) { where.push('s.entry_id IN (SELECT id FROM entries WHERE platform = ?)'); args.push(q.platform); }
     if (q.account_id) { where.push('s.entry_id IN (SELECT id FROM entries WHERE account_id = ?)'); args.push(toInt(q.account_id)); }
@@ -333,10 +337,10 @@ export function register(r, app, ctx) {
         ? { ...sessionRow(s), version: version(s) } : sessionRow(s)));
     const last = items.at(-1);
     const sortTime = (x) => x.ended_at || x.window_end || x.created_at;
-    return { total: total.n, total_minutes: total.m, limit, offset, items, next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
+    return { total: total.n, total_minutes: total.m, limit, offset, items, ...(visibleOnly ? { visible_only: true } : {}), next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
   }, {
     summary: 'List sessions (newest first). Use `before` = previous `next` for fast deep paging.',
-    query: { versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
+    query: { visible_only: 'true omits hidden games before counting and paging, returning visible_only: true', versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
     returns: `{ total, total_minutes, limit, offset, next, items: [session] }. session: ${SESSION_DOC}; items holds the first 5 unlocks in unlock order.`,
   });
 
