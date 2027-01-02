@@ -116,7 +116,9 @@ for (const runtime of ['server','ios']) {
     await visit('/history');
     const row=p.locator('.hist-row').filter({hasText:'Downstairs'});
     await row.waitFor();
-    await row.getByRole('button',{name:'More choices'}).click();
+    await row.getByRole('button',{name:'Choose dates',exact:true}).click();
+    assert.equal(await row.locator('[name=y]').inputValue(),'','an undated title does not preselect the current year');
+    assert.equal(await row.locator('[data-answer]').isDisabled(),true);
     await s.ok('/accounts/'+old,{method:'DELETE'});
     const other=await link('Replacement tracker',600);
     const read=async()=>(await current()).entries.find(e=>e.account_id===other);
@@ -139,7 +141,8 @@ for (const runtime of ['server','ios']) {
     assert.match(h.rec.httpErrors[0],/^409 PATCH /);
     await again.click();
     const fresh=p.locator('.hist-row').filter({hasText:'Replacement tracker'});
-    await fresh.getByRole('button',{name:'More choices'}).click();
+    await fresh.getByRole('button',{name:'Choose dates',exact:true}).click();
+    assert.equal(await fresh.locator('[name=y]').inputValue(),'');
     await fresh.locator('[data-undated]').click();
     await toast(p,'Left out of charts');
     assert.equal((await current()).minutes,780);

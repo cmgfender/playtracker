@@ -46,9 +46,21 @@ describe('Date old games on a phone', { skip: skipReason || false }, () => {
     const { page, close } = await visit('/librarian/dates');
     try {
       const row = page.locator('.hist-row').first();
+      assert.equal(await row.locator('[name=y]').count(),0, 'closed rows do not create decades of options');
       await row.locator('[data-more]').click();
       assert.ok(await row.locator('.hist-more').isVisible());
       assert.equal(await row.locator('[data-more]').getAttribute('aria-expanded'), 'true');
+      const year = row.locator('[name=y]');
+      const period = row.locator('[name=p]');
+      const early = await year.locator('option').last().getAttribute('value');
+      await year.selectOption(early);
+      await period.selectOption('gift-1');
+      assert.match(await row.locator('[data-preview]').innerText(),/total stays the same|after that Christmas|before tracking began/);
+      await row.locator('[data-more]').click();
+      await row.locator('[data-more]').click();
+      assert.equal(await period.inputValue(),'gift-1');
+      assert.equal(await year.inputValue(),early);
+      assert.equal(await row.locator('[name=span]').isVisible(),false);
     } finally { await close(); }
   });
 });
