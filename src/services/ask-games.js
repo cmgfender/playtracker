@@ -51,7 +51,7 @@ const TAGS = [
 ];
 const FILLER = new Set(('a an the and or of in on at to for from with by about that which is are was were be it its this some any something anything '
   + 'i im me my we us you want wanna need find give get gimme recommend suggest pick please play playing tonight now really very quite kind sort bit little '
-  + 'more most lot stuff thing things one ones good game games videogame videogames mood feel feeling like there have not but no made what should can could lets just').split(' '));
+  + 'more most lot stuff thing things one ones good game games videogame videogames mood vibe vibes feel feeling like there have not but no made what should can could lets just').split(' '));
 export const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /** Who is playing: the IGDB modes that say a game is for that, and Steam's players' words for it. */
@@ -64,19 +64,39 @@ const SAID = 0.15; // of its strongest tag: fewer, and it is a slip
 /** Is this a game for that? One nothing is known of is not. game: { kinds: Set of IGDB names, steam } */
 export const playsWith = (who, { kinds, steam }) => WHO[who].modes.some((m) => kinds?.has(m)) || WHO[who].tags.some((t) => (steam?.get(t) || 0) >= SAID);
 
+/** A sitting, never the length of the whole game. Bare durations can be titles ("12 Minutes"). */
+export function sessionRequest(raw) {
+  if (typeof raw !== 'string' || raw.length > 160) return null;
+  const match = /\b(?:(i(?:['’]ve)? (?:only )?(?:have|got)(?: got)?|got|for) )?(?:(\d{1,4})[- ]?(minutes?|mins?|m|hours?|hrs?|h)|half an hour|an hour)( to play| session| to spare)?\b/i.exec(raw);
+  if (!match) return null;
+  // Also allow compact times and comma-separated budgets. Keep bare words such as "12 Minutes" searchable.
+  if (!match[1] && !match[4] && !/^\d+(?:m|h)$/i.test(raw.trim())
+      && !/,\s*$/.test(raw.slice(0, match.index)) && !/^\s*,/.test(raw.slice(match.index + match[0].length))) return null;
+  const minutes = match[2] ? Number(match[2]) * (/^h/i.test(match[3]) ? 60 : 1) : /half/i.test(match[0]) ? 30 : 60;
+  if (minutes < 5 || minutes > 1440) return null;
+  const rest = raw.replace(match[0], ' ').replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
+  return { minutes, rest: fold(rest).split(' ').some((w) => w && !FILLER.has(w)) ? rest : '' };
+}
+
 /** -> { vibes, unvibes: [name in vibes.js], whole (all that was typed), from, to (years), min, max (minutes of a typical main story), any: [[tags]], without: [tag], like, terms, chips: [text] } */
 export function parseAsk(raw, year) {
   if (typeof raw !== 'string' || !fold(raw)) throw new HttpError(400, 'Say what you’re after, like “90s RPGs”.');
   if (raw.length > 160) throw new HttpError(400, 'Keep it under 160 characters.');
-  const q = { from: null, to: null, min: null, max: null, any: [], without: [], like: null, terms: [], chips: [], vibes: [], unvibes: [], whole: fold(raw) };
+  const q = { avoid: [], from: null, to: null, min: null, max: null, any: [], without: [], like: null, terms: [], chips: [], vibes: [], unvibes: [], whole: fold(raw) };
   let text = ` ${raw.toLowerCase().replace(/’/g, "'").replace(/[–—]/g, '-')} `;
   const take = (re) => {
     const m = re.exec(text);
     if (m) text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
     return m;
   };
-  const like = take(/(?:^ *|\b(?:games?|something|anything|stuff|more) )(?:similar to|like) (.+?)(?=,| but | from the | from \d| under | $)/);
+  text = text.replace(/\s+/g, ' ');
+  const like = take(/(?:^ *|\b(?:games?|something|anything|stuff|more) )(?:similar to|like) (?!a (?:movie|film|book|tv show|rainy|quiet|slow|sunny|snowy)\b|the old days\b)(.+?)(?=,| but | without | except | from the | from \d| under | $)/);
   if (like) q.like = fold(like[1]);
+  // Preserve exclusions across a list before one half is consumed as a mood and the other as a genre.
+  const exclude = 'scary|horror|gore|gory|violent|violence|stressful|tense|hard|difficult|spooky|dark|combat|shooters?|racing|puzzles?|platformers?|rpgs?|multiplayer|strategy|sports?|jump[- ]?scares?';
+  const list = new RegExp(String.raw`\b(?:no|not|nothing|without) (?:too )?(?:${exclude})(?:(?:, | or | and )(?:${exclude})\b)+`, 'g');
+  text = text.replace(list, (words) => words.replace(/, | or | and /g, ' no '))
+    .replace(/\b(?:nothing|not|no) (?:too )?long\b/g, 'short');
   const felt = readVibes(text);
   q.vibes = felt.vibes; q.unvibes = felt.without; text = felt.rest;
   q.chips.push(...q.vibes, ...q.unvibes.map((v) => `Not ${v[0].toLowerCase()}${v.slice(1)}`));
@@ -95,7 +115,7 @@ export function parseAsk(raw, year) {
   else if (take(/\b(?:retro|classics?|old(?:er)?)\b/)) q.to = year - 20;
   if (q.from || q.to) q.chips.push(q.from && q.to ? (q.from === q.to ? `${q.from}` : `${q.from} to ${q.to}`) : q.from ? `${q.from} or later` : `Up to ${q.to}`);
 
-  if ((m = take(/\b(?:under|less than|shorter than|up to|within) (\d{1,3}) ?(?:hours?|hrs?|h)\b/))) q.max = Number(m[1]) * 60;
+  if ((m = take(/\b(?:under|less than|shorter than|up to|within|(?:finish|beat)(?: it)? in) (\d{1,3}) ?(?:hours?|hrs?|h)\b/))) q.max = Number(m[1]) * 60;
   else if ((m = take(/\b(?:over|more than|longer than|at least) (\d{1,3}) ?(?:hours?|hrs?|h)\b/))) q.min = Number(m[1]) * 60;
   else if (take(/\b(?:short|quick)\b/)) q.max = 600;
   else if (take(/\b(?:long|huge|epic)\b/)) q.min = 2400;
@@ -109,7 +129,9 @@ export function parseAsk(raw, year) {
     const rest = text.slice(no.index + no[0].length);
     const hit = TAGS.map(([label, re, names]) => ({ label, names, m: re.exec(rest) })).find((g) => g.m?.index === 0);
     if (hit) { q.without.push(...hit.names); q.chips.push(`No ${hit.label.toLowerCase()}`); }
-    text = `${text.slice(0, no.index)} ${hit ? rest.slice(hit.m[0].length) : rest}`;
+    const word = hit?.m[0] ?? /^[\p{L}\p{N}'-]+/u.exec(rest)?.[0] ?? '';
+    if (!hit && word) q.avoid.push(fold(word));
+    text = `${text.slice(0, no.index)} ${rest.slice(word.length)}`;
   }
   const either = [];
   for (const [label, re, names] of TAGS) {
@@ -160,8 +182,9 @@ export function addTag(g, kind, name) {
  */
 export function fitting(q, games, { meta, tags, steam }, from = { games, tags }) {
   // "Dark Souls" is a game, not a mood
-  if ((q.vibes.length || q.unvibes.length) && q.whole.includes(' ')) {
-    const titled = games.filter((g) => ` ${fold(g.title)} `.includes(` ${q.whole} `));
+  if (q.whole.includes(' ') && (q.vibes.length || q.unvibes.length || q.avoid.length || q.from || q.to || q.any.length || q.min || q.max)) {
+    const titled = games.filter((g) => q.vibes.length || q.unvibes.length || q.avoid.length
+      ? ` ${fold(g.title)} `.includes(` ${q.whole} `) : fold(g.title) === q.whole);
     if (titled.length) return { ids: new Set(titled.map((g) => g.id)), understood: [`“${q.whole}”`], ignored: [], felt: new Map() };
   }
   const felt = new Map();
@@ -178,6 +201,8 @@ export function fitting(q, games, { meta, tags, steam }, from = { games, tags })
     if ((q.min || q.max) && !(m?.ttb_main > 0 && m.ttb_main >= (q.min || 0) && m.ttb_main <= (q.max || Infinity))) return false;
     if (!q.any.every((names) => names.some((n) => t.kinds.has(n)))) return false;
     if (q.without.length && (!t.kinds.size || q.without.some((n) => t.kinds.has(n)))) return false;
+    // A Steam horror tag still counts even when the only IGDB genre is Adventure.
+    if (q.without.includes('Horror') && ['Horror', 'Survival Horror', 'Psychological Horror', 'Jump Scare'].some((tag) => steam?.get(g.id)?.get(tag) >= SAID)) return false;
     if (q.vibes.length || q.unvibes.length) {
       const f = vibesOf(q.vibes, q.unvibes, { steam: steam?.get(g.id), kinds: t.kinds, summary: m?.summary });
       if (!f) return false;
@@ -190,10 +215,18 @@ export function fitting(q, games, { meta, tags, steam }, from = { games, tags })
     return true;
   });
   const used = []; const ignored = [];
-  for (const term of q.terms) {
+  // A word following "without" must never narrow the pool to games containing it.
+  for (const term of new Set([...q.avoid, ...q.terms])) {
     const forms = [` ${term} `, ` ${term}s `, ...(term.length > 4 && term.endsWith('s') ? [` ${term.slice(0, -1)} `] : [])];
-    const hits = pool.filter((g) => { const words = ` ${fold([g.title, meta.get(g.id)?.summary, ...(tags.get(g.id)?.all || [])].join(' '))} `; return forms.some((f) => words.includes(f)); });
-    if (hits.length) { pool = hits; used.push(`“${term}”`); } else ignored.push(term);
+    const hits = pool.filter((g) => {
+      const words = ` ${fold([g.title, meta.get(g.id)?.summary, ...(tags.get(g.id)?.all || [])].join(' '))} `;
+      return forms.some((f) => words.includes(f));
+    });
+    if (q.avoid.includes(term)) {
+      const blocked = new Set(hits);
+      pool = pool.filter((g) => !blocked.has(g));
+      if (hits.length) used.push(`Without “${term}”`); else ignored.push(`without ${term}`);
+    } else if (hits.length) { pool = hits; used.push(`“${term}”`); } else ignored.push(term);
   }
   if (q.like && !named) ignored.push(q.like);
   const understood = [...q.chips, ...(named ? [`Like ${named.title}`] : []), ...used];
