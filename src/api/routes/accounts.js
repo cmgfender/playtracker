@@ -328,11 +328,12 @@ export function register(r, app, ctx) {
     returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
   });
 
-  r.delete('/api/v1/accounts/:id', (c) => {
+  r.delete('/api/v1/accounts/:id', async (c) => {
     const id = routeId(c.params.id);
     const account = parseAccount(db.prepare(accountRows + ' WHERE a.id = ?').get(id));
     if (!account) throw new HttpError(404, 'Account not found');
     guard(c, account, true);
+    const lastHelper = providers[account.platform]?.helper && !helperAccounts(db).some((x) => x.id !== id);
     let kept = 0;
     tx(db, () => {
       // the hours assumed for the account's copies go with them, first: left behind they went on
@@ -372,7 +373,7 @@ export function register(r, app, ctx) {
         db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
         if (!g.survives) kept++;
       }
-      if (providers[account.platform]?.helper && !helperAccounts(db).some((x) => x.id !== id)) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
+      if (lastHelper) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
       reserveAccountId(db,accountWatermark(db));
       unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
@@ -382,6 +383,7 @@ export function register(r, app, ctx) {
       pruneEmptyGames(db);
     });
     sync.forget(id);
+    if (lastHelper) await sync.forgetPc?.();
     // (another account's copy of a game may now be the one with no time)
     assumeInStep();
     return { ok: true, kept_games: kept };

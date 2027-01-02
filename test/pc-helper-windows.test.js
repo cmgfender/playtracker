@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
-import { PC_LINE } from '../public/pcline.js';
+import { PC_LINE, windowsSetupCode } from '../public/pcline.js';
 
 const skip = process.platform !== 'win32' || !process.env.CI ? 'needs Windows in CI' : false;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -22,7 +22,7 @@ const until = async (what, yes, seconds = 60) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) { const v = await yes(); if (v) return v; }
   assert.fail(`${what}: not within ${seconds} seconds. ${said()}`);
 };
-let home; const said = () => { try { return ['last-run.txt', 'state.txt', 'last-sent.json'].map((f) => fs.readFileSync(path.join(home, f), 'utf8')).join('\n'); } catch (e) { return e.message; } };
+let home; const said = () => { try { return ['last-run.txt', 'state.txt'].map((f) => fs.readFileSync(path.join(home, f), 'utf8')).join('\n'); } catch (e) { return e.message; } };
 
 const run = (file, args, more = {}) => new Promise((done) => {
   const p = spawn(file, args, { windowsHide: true, ...more }); let out = '';
@@ -33,7 +33,7 @@ const ps = (line, shell = 'powershell.exe') => run(shell, ['-NoProfile', '-Execu
 describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
   let app; let db; let base; let front; let api; let token; let galaxy; let root; const seen = []; const started = []; let mode = 'pass';
   const exe = () => path.join(home, 'VestigoPCGameTool.exe');
-  let sums; const line = (key, folder) => PC_LINE.windows({ at: base, key, sums, folder });
+  let sums; const line = (key, folder) => PC_LINE.windows({ at: base, key, sums, folder, share: 'galaxy,pcgames,live,stores,folders' });
   const pids = async () => (await ps("(Get-Process VestigoPCGameTool -ErrorAction SilentlyContinue).Id -join ','")).split(',').filter(Boolean).map(Number);
   const stopHelper = async () => { await ps("Stop-ScheduledTask 'Vestigo PC Game Tool'"); await until('it stops', async () => !(await pids()).length); };
   // (Windows leaves a start out while it still counts the one just stopped as running)
@@ -121,6 +121,177 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.match(await ps(line('')), /Copy the whole line/);
     assert.match(await ps(PC_LINE.windows({ at: base, key: token, sums: { windows: '0'.repeat(64) } })), /not the script/);
     assert.ok(!fs.existsSync(home)); assert.deepEqual(await pids(), []);
+  });
+
+  test('downloaded Windows setup confirms the server and choices before installing, with no command to paste', async () => {
+    const file = path.join(root, 'Vestigo PC Game Tool.ps1');
+    const response = await fetch(base + '/helper/windows.ps1?v=' + sums.windows);
+    assert.equal(response.status, 200);
+    const script = Buffer.from(await response.arrayBuffer());
+    fs.writeFileSync(file, script);
+    assert.ok(!script.includes(token));
+    const setup = (at, hash = sums.windows) => windowsSetupCode({ at, key: token, sums: { windows: hash }, share: 'pcgames' });
+    // Stand in for a user pasting into Read-Host. Nothing private is in the command.
+    const install = (code, confirm) => run('powershell.exe', ['-NoProfile', '-Command', `
+      function Read-Host {
+        param([string]$Prompt, [switch]$AsSecureString)
+        if ($AsSecureString) {
+          $answer = [System.Security.SecureString]::new()
+          foreach ($letter in $env:TEST_CODE.ToCharArray()) { $answer.AppendChar($letter) }
+          $answer.MakeReadOnly()
+          return $answer
+        }
+        if ($Prompt -like 'Install for*') { return $env:TEST_CONFIRM }
+      }
+      & '${file}'
+    `], { env: { ...process.env, TEST_CODE: code, TEST_CONFIRM: confirm }, timeout: 90_000 });
+    seen.length = 0;
+    assert.match(await install('incomplete', 'Y'), /not recognized/);
+    assert.match(await install(setup(base, '0'.repeat(64)), 'Y'), /does not match/);
+    const remote = 'http://linux-box.home:7720';
+    const cancel = await install(setup(remote), 'N');
+    assert.ok(cancel.includes(remote) && cancel.includes('PC game sessions'), cancel);
+    assert.ok(!fs.existsSync(home));
+    assert.equal(seen.length, 0);
+    const code = setup(base);
+    const out = await install(code, 'Y');
+    assert.match(out, /Done\./, out);
+    assert.ok(!out.includes(token) && !out.includes(code));
+    await until('the downloaded tool is running', async () => (await pids()).length === 1);
+    assert.ok(seen.some(x => x.url === '/api/v1/galaxy/report' && JSON.parse(x.body).share === 'pcgames'));
+    assert.ok(!seen.some(x => JSON.stringify(x).includes(token) || JSON.stringify(x).includes(code)));
+    await stopHelper();
+
+    // The original remote server could be offline. Setup must not silently
+    // replace queued sessions or send them to the new server.
+    const state = path.join(home, 'state.txt');
+    const settings = path.join(home, 'settings.txt');
+    const old = fs.readFileSync(state), original = fs.readFileSync(settings);
+    try {
+      for (const kind of ['played', 'playing']) {
+        const pending = Buffer.from(kind + '\t10000\t90000\t0\tea\tsynthetic\tPending game\r\n');
+        fs.writeFileSync(state, Buffer.concat([old, pending]));
+        seen.length = 0;
+        const cancelled = await install(code, 'Y'); // no answer to the separate discard question
+        assert.match(cancelled, /unsent or unfinished play/);
+        assert.deepEqual(fs.readFileSync(state), Buffer.concat([old, pending]));
+        assert.deepEqual(fs.readFileSync(settings), original);
+        assert.equal(seen.length, 0);
+        assert.deepEqual(await pids(), []);
+      }
+    } finally { fs.writeFileSync(state, old); }
+  });
+
+  // Exercise the real menu callbacks in a disposable process. No remote control endpoint in the installer.
+  test('tray choices, local pause, bounded quit and unsent session privacy', async () => {
+    const dir = path.join(root, 'Tray check'); fs.mkdirSync(dir);
+    const file = path.join(dir, 'test.cs'), bin = path.join(dir, 'test.exe');
+    const tool = fs.readFileSync(path.resolve('public/helper/windows.ps1'), 'utf8').split("$Source = @'")[1].split("\n'@")[0];
+    const spec = String.raw`
+static partial class Helper {
+  static void Require(bool yes, string why) { if (!yes) throw new Exception(why); }
+  static Forms.MenuItem Button(Forms.Menu.MenuItemCollection items, string title) {
+    foreach (Forms.MenuItem item in items) if (item.Text == title) return item;
+    throw new Exception(title);
+  }
+  static string TextOf(Payload body) {
+    using (MemoryStream s = new MemoryStream()) {
+      body.WriteTo(s);
+      Require(body.Length == s.Length && s.Length > 0, "content length");
+      using (SHA256 h = SHA256.Create()) Require(Hex(body.Digest()) == Hex(h.ComputeHash(s.ToArray())), "wire digest");
+      return Encoding.UTF8.GetString(s.GetBuffer(), 0, (int)s.Length);
+    }
+  }
+  public static void Verify(string address) {
+    server = address; key = new string('a',64);
+    Options("pcgames");
+    Thread tray = new Thread(Tray); tray.SetApartmentState(ApartmentState.STA); tray.IsBackground = true; tray.Start();
+    Require(SpinWait.SpinUntil(delegate { return trayControl != null || quit; }, 8000), "tray unavailable");
+    Forms.Control control = trayControl;
+    Require(control != null, "tray not created");
+    control.Invoke(new Action(delegate {
+      Forms.Menu.MenuItemCollection menu = control.ContextMenu.MenuItems;
+      Button(menu, "Pause tracking").PerformClick();
+      Require(paused && File.Exists(PauseFile), "pause not persisted");
+      Button(Button(menu,"Sharing settings").MenuItems,"Show live play").PerformClick();
+    }));
+    long at = Now();
+    playing.Add(new Play { Store="ea", Title="A", Start=at-120000 });
+    StopTiming(at);
+    Require(played.Count == 1 && played[0].End == at && playing.Count == 0, "session cut");
+    Require(requested == "pcgames,live", "menu did not select live");
+    ApplySharing(Interlocked.Exchange(ref requested,null), at);
+    Require(paused && File.Exists(PauseFile), "a setting resumed tracking");
+    Options("galaxy"); LoadSettings();
+    Require(Timing && Live && !SendName && !Games.Stores && !Games.Folders, "incorrect persisted settings");
+    control.Invoke(new Action(delegate { Button(control.ContextMenu.MenuItems, "Resume tracking").PerformClick(); }));
+    Require(!paused && !File.Exists(PauseFile), "resume");
+    ApplySharing("galaxy", at);
+    Require(played.Count == 0 && !Timing && !Live && !TextOf(Body(played,null)).Contains("watch"), "disabled scope");
+    Require(!File.ReadAllText(StateFile).Contains("played\t"), "queue still on disk");
+    Payload library = Galaxy.Read();
+    Require(library.Epic && library.Parts.Count >= 20, "large fixture or Epic missing");
+    Payload upload = Body(played, library);
+    foreach (byte[] block in library.Parts) {
+      Require(block.Length < 20000 && upload.Parts.Contains(block), "oversized or copied block");
+    }
+    string wire = TextOf(upload);
+    Require(TextOf(upload) == wire && !wire.Contains("steam_1"), "replay or scope");
+    File.WriteAllText(Path.Combine(Here, "synthetic.json"), wire, new UTF8Encoding(false));
+    Thread waiting = new Thread(new ThreadStart(delegate { try { Post(CheckOnly); } catch (Exception) { } }));
+    waiting.IsBackground = true; waiting.Start();
+    Require(SpinWait.SpinUntil(delegate { return Interlocked.CompareExchange(ref sending,null,null) != null; }, 8000), "no pending report");
+    Thread.Sleep(300);
+    Require(waiting.IsAlive, "server did not hold the request");
+    control.Invoke(new Action(delegate { Button(control.ContextMenu.MenuItems, "Quit until next sign-in").PerformClick(); }));
+    Require(quit && waiting.Join(4000), "quit waited for the server");
+    PostThreadMessage(trayId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+    Require(tray.Join(3000), "did not exit");
+  }
+}
+class TrayCheck {
+  public static void Main(string[] args) {
+    try { Helper.Verify(args[0]); Console.WriteLine("Tray OK"); }
+    catch (Exception e) { Console.WriteLine(e.ToString()); }
+  }
+}`;
+    fs.writeFileSync(file, tool.replace('static class Helper {', 'static partial class Helper {') + spec);
+    const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe');
+    const compile = await run(compiler, ['/nologo', '/main:TrayCheck', '/r:System.dll', '/r:System.Core.dll', '/r:System.Security.dll', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/out:' + bin, file]);
+    assert.ok(fs.existsSync(bin), compile);
+    const stalled = http.createServer(req => { req.resume(); });
+    await new Promise(resolve => stalled.listen(0, '127.0.0.1', resolve));
+    try {
+      galaxy.exec(`WITH RECURSIVE titles(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM titles WHERE n < 12000)
+        INSERT INTO GameTimes SELECT 1, 'gog_test_' || n, n FROM titles`);
+      const output = await run(bin, ['http://127.0.0.1:' + stalled.address().port], { timeout: 25_000 });
+      assert.match(output, /Tray OK/, output);
+      const report = JSON.parse(fs.readFileSync(path.join(dir, 'synthetic.json'), 'utf8'));
+      const large = report.times.filter(x => x.key.startsWith('gog_test_'));
+      assert.equal(large.length, 12000);
+      assert.equal(new Set(large.map(x => x.key)).size, 12000);
+      for (const row of large) assert.equal(row.key, 'gog_test_' + row.minutes);
+      assert.equal(report.watch, undefined);
+    } finally {
+      stalled.closeAllConnections(); stalled.close();
+      galaxy.exec("DELETE FROM GameTimes WHERE releaseKey GLOB 'gog_test_*'");
+    }
+  });
+
+  test('Galaxy-only starts without game detection, a real PC name or a report dump', async () => {
+    seen.length = 0;
+    const out = await ps(PC_LINE.windows({ at: base, key: token, sums, share: 'galaxy' }));
+    assert.match(out, /Done\./, out);
+    await until('it runs', async () => (await pids()).length === 1);
+    const reports = seen.filter(x => x.auth).map(x => JSON.parse(x.body));
+    assert.ok(reports.length > 0);
+    for (const r of reports) {
+      assert.equal(r.pc, 'Windows PC');
+      assert.equal(r.share, 'galaxy');
+      assert.ok(!r.watch);
+    }
+    assert.ok(!fs.existsSync(path.join(home, 'last-sent.json')));
+    await stopHelper();
   });
 
   for (const shell of ['pwsh.exe', 'powershell.exe']) test(`one line sets it up, from ${shell}`, async () => {

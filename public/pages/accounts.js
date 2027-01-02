@@ -1,7 +1,7 @@
 import { bindAddressHints } from '../addresshint.js';
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, fieldProblem, modal, confirmBox,
-  rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
+  rerender, navigate, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
 } from '../app.js';
 import { WD, emptyState, clockWords, accountLabels } from './shared.js';
 import { exactPlaytime } from '../playtext.js';
@@ -9,7 +9,7 @@ import { exactPlaytime } from '../playtext.js';
 import { fixCall, fixSheet, reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
-import { PC_LINE } from '../pcline.js';
+import { PC_LINE, localPcAddress, windowsSetupCode } from '../pcline.js';
 
 function accountPath(a, unlink = false) {
   const path = '/accounts/' + a.id;
@@ -143,69 +143,150 @@ function secondAccount(info, names) {
 
 // ---------- GOG, Epic and every other PC game: Vestigo PC Game Tool (public/helper/windows.ps1, launchers.py on Linux) ----------
 
-/** The line to paste on the PC, and the wait until that PC has sent something. */
+const pcSource = info => info.id === 'pcgames' ? 'pcgames' : 'galaxy';
+const pcLinux = 'python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/vestigo/pc-game-tool/launchers.py"';
+const pcOption = (id, text) => `<label class="small row" style="min-height:40px;cursor:pointer"><input type="checkbox" class="check" id="pc-${id}"><span>${text}</span></label>`;
+
+/** Start with just the requested source. No private setup key until the player asks for a command. */
 function pcSheet(info, { done = rerender } = {}) {
-  const near = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const at = location.origin;
-  const SYSTEMS = {
-    windows: {
-      name: 'Windows', script: 'windows.ps1',
-      steps: [`Open this page on the PC you play on, so you can copy the line below.${info.id === 'epic' ? ' For the hours you already have, connect Epic in GOG Galaxy first, under Settings, then Integrations.' : ''}`,
-        'Open the Start menu, type <b>PowerShell</b> and open <b>Windows PowerShell</b>.', 'Paste this line there and press Enter.'],
-      what: `Vestigo PC Game Tool: one small program that notices when a game is running and sends ${BRAND.name} its name, its store, and when it started and ended. Your Steam and Xbox hours still come from those accounts. If GOG Galaxy is there, it also sends the hours Galaxy has kept for GOG and Epic. It opens no game, signs in nowhere, listens to nobody and needs no administrator. Windows makes it on your PC from a script you can read.`,
-    },
-    linux: {
-      name: 'Linux or Steam Deck', script: 'launchers.py',
-      steps: ['Open this page on the computer where you play with Heroic, Lutris or Prism Launcher, so you can copy the line below. On a Steam Deck, switch to Desktop Mode first.',
-        'Open a terminal. On a Steam Deck it is called <b>Konsole</b>.', 'Paste this line there and press Enter.'],
-      what: `Vestigo PC Game Tool: a short script that looks at the hours Heroic, Lutris and Prism Launcher keep, every ten minutes, and sends ${BRAND.name} the name, minutes and last play of those games. Steam’s games stay out. It signs in nowhere, listens to nobody and needs no root.`,
-    },
-  };
-  let on = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'windows';
-  const what = () => `${SYSTEMS[on].what} <a class="link" href="/helper/${SYSTEMS[on].script}" target="_blank" rel="noopener">Read the script</a>. Every message is signed, and the key itself never crosses your network. To take it off, open this account and disconnect the PC.`;
-  const steps = () => SYSTEMS[on].steps.map((x) => `<li>${x}</li>`).join('');
+  const loopback = localPcAddress(location.hostname);
+  const games = pcSource(info) === 'pcgames';
+  let windows = !/Linux/.test(navigator.userAgent) || /Android/.test(navigator.userAgent);
   modal({
-    title: 'Set up Vestigo PC Game Tool',
-    body: `<div class="seg" role="group" aria-label="What the PC runs" style="margin-bottom:14px">${Object.entries(SYSTEMS).map(([k, x]) => `<button type="button" data-system="${k}" aria-pressed="${k === on}"${k === on ? ' class="on"' : ''}>${x.name}</button>`).join('')}</div>
-      <ol class="acc-steps" id="pc-steps" style="margin:0">${steps()}</ol>
-      <pre class="code" id="pc-line" tabindex="0" aria-label="The line to paste" style="white-space:pre-wrap;word-break:break-all;margin:12px 0">Making the line…</pre>
-      <button class="btn primary" id="pc-copy" disabled>Copy the line</button>
-      <p class="small" id="pc-wait" role="status" style="margin:14px 0 0"></p>
-      ${near ? '<p class="small muted">This address only works on the computer Vestigo runs on. For another PC, open Vestigo by its address in your network first.</p>' : ''}
-      <details id="pc-more" style="margin-top:10px"${on === 'windows' ? '' : ' hidden'}><summary class="small muted" style="cursor:pointer">Are some of your games in a folder of their own?</summary><div class="field" style="margin-top:8px"><label for="pc-folder">The folder they are in</label><input class="input" id="pc-folder" placeholder="D:\\My games" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">Only for games from no store. Each game needs a folder of its own in there. A folder called Games on any drive is found by itself.</div></div></details>
-      <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">What does this put on my PC?</summary><p class="small muted" id="pc-what">${what()}</p></details>`,
+    title: 'Vestigo PC Game Tool · Alpha',
+    body: `<div class="stack" style="overflow-wrap:anywhere">
+      <div class="small"><b>Set up the computer you play on.</b> ${loopback
+        ? 'This address only works here. Playing on another PC? Open Vestigo on that PC using the server’s network name or IP and port. Go to Accounts and set up this game source there.'
+        : 'Your server can stay on Linux, Unraid or another computer. Open this page on your gaming PC and choose its operating system.'}</div>
+      <div class="seg" role="group" aria-label="Gaming computer operating system"><button type="button" data-system="windows">Windows</button><button type="button" data-system="linux">Linux or Steam Deck</button></div>
+      <div class="card" style="padding:14px"><b id="pc-title"></b><div class="small muted" id="pc-data" aria-live="polite" style="margin-top:6px"></div>
+        ${pcOption('include', games ? 'Also sync GOG and Epic hours' : 'Also track other PC games')}
+        <div id="pc-timing">${pcOption('live', 'Show what I’m playing live in Vestigo')}</div>
+        <details><summary class="small link" style="cursor:pointer">More sharing options</summary>
+          <div id="pc-advanced">
+            ${pcOption('stores', 'Time Steam and Xbox games too (includes Steam ID)')}
+            ${pcOption('folders', 'Check Games folders and games Windows recognizes')}
+            <details id="pc-more"><summary class="small link" style="cursor:pointer">Add a games folder</summary>
+              <div class="field"><label for="pc-folder">Folder containing one folder per game</label><input class="input" id="pc-folder" placeholder="D:\\My games" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">Folder names can become game titles. Choose a folder just for games.</div></div>
+            </details>
+          </div>
+          ${pcOption('name', 'Use my computer’s real name in Vestigo')}
+          <div class="small muted">Otherwise you’ll see Windows PC or Linux PC with a number. Running setup again replaces this computer’s settings.</div>
+        </details>
+      </div>
+      <div class="small">Sends to <b>${esc(at)}</b>. ${location.protocol === 'http:' ? 'This connection is unencrypted. Use HTTPS or a trusted private network. ' : ''}
+        <details><summary class="link" style="cursor:pointer">What’s installed and how to stop it</summary><div id="pc-what" class="muted"></div></details>
+      </div>
+      <ol class="acc-steps" id="pc-steps" style="margin-top:14px"></ol>
+      <div class="small muted" id="pc-private"></div>
+      <button class="btn primary" id="pc-prepare">Get setup command and key</button>
+      <div id="pc-ready" hidden><div class="row wrap"><a class="btn primary" id="pc-download" download="Vestigo-PC-Game-Tool.ps1" hidden>1. Download for Windows</a><button class="btn primary" id="pc-copy">1. Copy command</button><button class="btn" id="pc-copy-key">2. Copy private key</button></div>
+        <pre class="code" id="pc-key" hidden tabindex="0" aria-label="Private setup key" style="white-space:pre-wrap;word-break:break-all"></pre>
+        <details id="pc-command" style="margin-top:10px"><summary class="link small" style="cursor:pointer">Inspect setup command</summary>
+          <pre class="code" id="pc-line" tabindex="0" aria-label="Setup command" style="white-space:pre-wrap;word-break:break-all"></pre>
+        </details>
+      </div>
+      <button type="button" class="btn" id="pc-method" hidden></button>
+      <div class="small" role="status" id="pc-wait"></div>
+    </div>`,
     foot: '<span class="grow"></span><button class="btn" data-close>Close</button>',
-    async onMount(el, close) {
-      const line = el.querySelector('#pc-line'); const wait = el.querySelector('#pc-wait'); const copy = el.querySelector('#pc-copy');
-      let key = null;
-      const folder = el.querySelector('#pc-folder');
-      const show = () => { if (key) line.textContent = PC_LINE[on]({ at, key: key.token, sums: key.sums, folder: folder.value.trim() }); };
-      folder.addEventListener('input', show);
-      for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => {
-        on = b.dataset.system;
-        for (const x of el.querySelectorAll('[data-system]')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
-        el.querySelector('#pc-steps').innerHTML = steps(); el.querySelector('#pc-what').innerHTML = what(); el.querySelector('#pc-more').hidden = on !== 'windows'; show();
-      });
-      try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); } catch (e) { line.textContent = e.message; return; }
-      show(); copy.disabled = false;
-      copy.addEventListener('click', async () => {
-        // (a page on plain http has no clipboard of its own: the line is selected and copied from where it stands)
-        let ok = await navigator.clipboard?.writeText(line.textContent).then(() => true, () => false);
-        if (!ok) { getSelection().selectAllChildren(line); ok = document.execCommand('copy'); }
-        toast(ok ? 'Copied' : 'Press Ctrl+C to copy the selected line');
-      });
-      wait.innerHTML = '<span class="badge accent pulse">Waiting for your PC…</span>';
+    onMount(el, close) {
+      const get = id => el.querySelector('#pc-' + id);
+      const line = get('line'), wait = get('wait'), prepare = get('prepare'), copy = get('copy');
       const here = () => el.isConnected && !el.closest('.closing');
-      while (here()) {
-        await new Promise((r) => setTimeout(r, 2500));
-        if (!here()) break;
-        let now; try { now = await api('/galaxy'); } catch { continue; }
-        const pc = now.pcs.find((x) => x.id === key.id);
-        if (!pc) { wait.textContent = 'This line was turned off. Close this window and start again.'; return; }
-        if (!pc.last_used_at || !now.accounts.some((a) => a.last_sync_at)) continue;
-        close(); toast('Your PC is connected'); done();
-        return;
+      let key, copied, setup, command = false;
+      const download = get('download');
+      const downloading = () => windows && !command;
+      const show = () => {
+        for (const x of el.querySelectorAll('[data-system]')) {
+          const active = windows === (x.dataset.system === 'windows');
+          x.classList.toggle('on', active); x.setAttribute('aria-pressed', String(active));
+        }
+        const include = get('include').checked;
+        const library = !games || include, other = games || include, timing = windows && other;
+        const live = timing && get('live').checked;
+        const share = [library && 'galaxy', other && 'pcgames', live && 'live', timing && get('stores').checked && 'stores',
+          timing && get('folders').checked && 'folders', get('name').checked && 'name'].filter(Boolean).join(',');
+        get('advanced').hidden = get('timing').hidden = !timing;
+        get('title').textContent = library && other ? 'GOG, Epic and other PC games' : library ? 'GOG and Epic hours' : 'Other PC games';
+        const detail = [];
+        if (library || !windows) detail.push(windows ? 'Sends both stores’ game IDs, titles, minutes, last play and Galaxy profile number.' : 'Sends launcher names, selected games, IDs, minutes and available play dates every ten minutes.');
+        if (timing) detail.push('Checks running programs locally every 30 seconds. Sends recognized games, store, IDs and session times ' + (live ? 'while you play and when you finish.' : 'after you finish. Live sharing is off.'));
+        else detail.push('Doesn’t check running games.');
+        detail.push(windows ? 'Pause or quit from the tray.' : 'Pause from Accounts or the terminal.');
+        get('data').textContent = detail.join(' ');
+        get('what').innerHTML = (windows
+          ? 'A small app starts when you sign in to Windows. Right-click its tray icon to change sharing or pause. Program paths and the list of running apps stay on your PC.'
+          : `A scheduled script reads Heroic and Lutris${other ? ' and Prism Launcher' : ''}. Nothing stays running between checks. To pause locally, run <code>${esc(pcLinux)} --pause</code>. Replace <code>--pause</code> with <code>--resume</code> or <code>--remove</code>.`) +
+          ` No store password needed. Disconnect in Accounts to stop reports and remove the helper when it next checks in. Launcher totals can catch up after a pause. <a class="link" href="/helper/${windows ? 'windows.ps1' : 'launchers.py'}" target="_blank" rel="noopener">Read the script</a>`;
+        const file = downloading();
+        get('method').hidden = !windows;
+        get('method').textContent = file ? 'Use a command instead' : 'Use the Windows download instead';
+        prepare.textContent = file ? 'Prepare Windows download' : 'Get setup command and key';
+        get('private').textContent = file
+          ? 'The download contains no key. Keep your setup code private. It lets this PC send play to your library.'
+          : 'Keep the key private. Paste it only at the installer’s prompt.';
+        download.hidden = !file;
+        copy.hidden = file;
+        get('copy-key').textContent = file ? '2. Copy private setup code' : '2. Copy private key';
+        get('command').hidden = file;
+        get('steps').innerHTML = file
+          ? '<li>Download the setup script on your gaming PC. Right-click it and choose <b>Run with PowerShell</b>.</li><li>Copy your setup code here and paste it at the private prompt.</li><li>Check the server address and sharing choices, then confirm the installation.</li>'
+          : windows
+          ? '<li>On your gaming PC, open <b>Windows PowerShell</b> from Start.</li><li>Copy the command below, paste it there and press Enter.</li>'
+          : '<li>Open a terminal on your gaming PC. On Steam Deck, use <b>Konsole</b> in Desktop Mode.</li><li>Copy the command below, paste it there and press Enter.</li>';
+        if (!file) get('steps').insertAdjacentHTML('beforeend', '<li>Check the address in the terminal. Paste your key at the prompt. It stays hidden.</li>');
+        if (key) {
+          const folder = timing ? get('folder').value.trim() : '';
+          download.href = '/helper/windows.ps1?v=' + key.sums.windows;
+          setup = file ? windowsSetupCode({ at, key: key.token, sums: key.sums, share, folder }) : key.token;
+          line.textContent = file ? '' : PC_LINE[windows ? 'windows' : 'linux']({ at, key: windows ? 'prompt' : '--prompt', sums: key.sums, share, folder });
+          wait.textContent = copied && copied !== (file ? setup : line.textContent)
+            ? file ? 'Your choices changed. Copy a fresh setup code before installing.' : 'Your choices changed. Copy the updated command before you run it.'
+            : 'Waiting for this PC to send its first report…';
+        }
+      };
+      for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => { windows = b.dataset.system === 'windows'; show(); });
+      get('method').addEventListener('click', () => { command = !command; show(); });
+      el.addEventListener('input', show);
+      show();
+      async function copyText(text, secret) {
+        const field = secret ? get('key') : line;
+        let ok = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+        if (!ok) {
+          if (secret) { field.textContent = text; field.hidden = false; }
+          else get('command').open = true;
+          field.focus(); getSelection().selectAllChildren(field);
+          try { ok = document.execCommand('copy'); } catch { /* selected for manual copy */ }
+          if (ok) {
+            getSelection().removeAllRanges();
+            if (secret) { field.textContent = ''; field.hidden = true; }
+            else get('command').open = false;
+          }
+        }
+        if (!secret || downloading()) { copied = text; show(); }
+        toast(ok ? (secret ? 'Copied · paste at the private prompt' : 'Copied command · paste in your terminal') : 'Press Ctrl+C to copy the selected text');
       }
+      copy.addEventListener('click', () => copyText(line.textContent, false));
+      get('copy-key').addEventListener('click', () => copyText(setup, true));
+      get('key').addEventListener('blur', () => { get('key').textContent = ''; get('key').hidden = true; });
+      prepare.addEventListener('click', async () => {
+        prepare.disabled = true;
+        try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); }
+        catch (e) { wait.textContent = e.message; prepare.disabled = false; return; }
+        prepare.hidden = true; get('ready').hidden = false; show(); (downloading() ? download : copy).focus();
+        while (here()) {
+          await new Promise((r) => setTimeout(r, 2500));
+          if (!here()) return;
+          let now; try { now = await api('/galaxy'); } catch { continue; }
+          if (!here()) return;
+          const pc = now.pcs.find((x) => x.id === key.id);
+          if (!pc) { wait.textContent = 'This setup was turned off. Close this window and start again.'; return; }
+          if (!pc.last_used_at) continue;
+          close(); toast('Your PC is connected'); done(); return;
+        }
+      });
     },
   });
 }
@@ -216,20 +297,23 @@ function connectByPc(info, linked) {
   if (there) { accountModal([info], there, there.name); return; }
   modal({
     title: `Connect ${esc(info.label)}`,
-    body: `<div class="stack"><p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>
+    body: `<div class="stack"><p class="small" style="margin:0"><span class="badge accent">Alpha</span> <b>Vestigo PC Game Tool</b><br>Check your first few sessions for missed games or incorrect times.</p>
+      <p class="small" style="margin:0">${esc(info.about)}</p>
       <p class="small" style="margin:0">${esc(info.notes)}</p>
       <p class="small muted" style="margin:0">You need ${esc(info.need)}. It takes about ${info.minutes} minutes.</p>
+      <button type="button" class="btn" id="pc-file">Import a file instead · no installation</button>
       <p class="small" id="pc-problem" role="alert" style="margin:0;color:var(--bad)"></p>
       <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${capabilityTable(info)}</details></div>`,
     foot: '<button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn primary" id="pc-go">Continue</button>',
     onMount(el, close) {
+      el.querySelector('#pc-file').addEventListener('click', () => { close(); navigate('/settings#import'); });
       el.querySelector('#pc-go').addEventListener('click', async (ev) => {
         const b = ev.currentTarget; b.disabled = true;
         try {
           await api('/accounts', { method: 'POST', body: { platform: info.id, name: info.label, config: {} } });
           const { pcs } = await api('/galaxy');
           close(); rerender();
-          if (pcs.some((x) => x.last_used_at)) toast(`${info.label} is connected. Your PC sends its games within ten minutes.`);
+          if (pcs.some((x) => x.last_used_at && !x.paused && (!x.share || x.share.includes(pcSource(info))))) toast(`${info.label} is connected. Your PC sends its games within ten minutes.`);
           else pcSheet(info);
         } catch (e) { b.disabled = false; el.querySelector('#pc-problem').textContent = e.message; }
       });
@@ -242,12 +326,36 @@ async function listPcs(at, info, close) {
   let now; try { now = await api('/galaxy'); } catch { at.textContent = 'The list of your PCs could not be read.'; return; }
   const pcs = now.pcs.filter((x) => x.last_used_at);
   const more = Object.entries(now.not_connected).map(([p, n]) => `<p class="small muted" style="margin:0">Your PC also has ${plural(n, `${esc(plat(p).label)} game`)}. To count ${n === 1 ? 'it' : 'them'} too, connect ${esc(plat(p).label)} under Accounts.</p>`).join('');
-  at.innerHTML = `${pcs.map((x) => `<div class="row" style="gap:8px"><span class="grow"><b>${esc(x.name)}</b><br><span class="muted">Looked ${ago(x.last_used_at)}</span></span><button type="button" class="btn sm ghost danger" data-pc-off="${x.id}">Disconnect</button></div>`).join('')}
+  const labels = { galaxy: 'GOG and Epic', pcgames: 'Other PC games', live: 'Live play', stores: 'Steam and Xbox', folders: 'Games folders', custom: 'Extra folder', name: 'PC name' };
+  at.innerHTML = `<div class="small"><b>Vestigo PC Game Tool</b> <span class="badge">Alpha</span></div>
+    ${pcs.map((x) => `<div class="card" style="padding:12px;overflow-wrap:anywhere">
+      <b>${esc(x.name)} · #${x.id}</b><div class="small muted">${x.paused ? 'Paused in Vestigo · ' : ''}Last report ${ago(x.last_used_at)}</div>
+      <div class="small">${x.share ? x.share.map(f => esc(labels[f])).join(' · ') : 'Set up again for sharing controls'}</div>
+      <div class="row wrap" style="margin-top:10px">
+        ${x.share ? `<button type="button" class="btn sm" data-pc-pause="${x.id}">${x.paused ? 'Resume reports' : 'Pause reports'}</button>` : ''}
+        <button type="button" class="btn sm ghost danger" data-pc-off="${x.id}">Disconnect</button>
+      </div>
+    </div>`).join('')}
+    ${pcs.length ? `<div class="small muted">Pausing blocks new reports here immediately. The PC learns at its next check. Launcher totals can catch up after you resume. A local pause always wins.</div>
+      <details><summary class="small link" style="cursor:pointer">Change what’s shared or pause locally</summary>
+        <p class="small">On Windows, right-click the Vestigo tray icon and open Sharing settings or choose Pause tracking.</p>
+        <p class="small" style="overflow-wrap:anywhere">On Linux or Steam Deck, run <code>${esc(pcLinux)} --pause</code>. Replace the last option with <code>--resume</code>, <code>--share=galaxy</code> (GOG and Epic), <code>--share=pcgames</code> (other games), <code>--share=galaxy,pcgames</code> (both) or <code>--remove</code>.</p>
+      </details>` : ''}
     <div><button type="button" class="btn sm" id="pc-add">${pcs.length ? 'Add another PC' : 'Set up your PC'}</button></div>${more}`;
+  for (const b of at.querySelectorAll('[data-pc-pause]')) b.addEventListener('click', async () => {
+    const pc = pcs.find(x => String(x.id) === b.dataset.pcPause);
+    b.disabled = true;
+    try {
+      await api(`/galaxy/pcs/${pc.id}/pause`, { method: 'POST', body: { paused: !pc.paused } });
+      toast(pc.paused ? 'Ready to receive reports' : 'Reports paused for this PC');
+      await listPcs(at, info, close);
+    } catch (e) { b.disabled = false; fail(e); }
+  });
   at.querySelector('#pc-add').addEventListener('click', () => { close(); pcSheet(info); });
   for (const b of at.querySelectorAll('[data-pc-off]')) b.addEventListener('click', async () => {
+    if (!(await confirmBox('Stop reports from this PC for every linked store? Saved play stays in your library. The helper removes itself on its next check. If paused locally, resume it first.', { title: 'Disconnect this PC?', ok: 'Disconnect', danger: true }))) return;
     b.disabled = true;
-    try { await api(`/tokens/${b.dataset.pcOff}`, { method: 'DELETE' }); toast('Disconnected. Vestigo PC Game Tool removes itself from that PC within ten minutes.'); await listPcs(at, info, close); } catch (e) { b.disabled = false; fail(e); }
+    try { await api(`/tokens/${b.dataset.pcOff}`, { method: 'DELETE' }); toast('Disconnected. Vestigo PC Game Tool removes itself on its next check.'); await listPcs(at, info, close); } catch (e) { b.disabled = false; fail(e); }
   });
 }
 

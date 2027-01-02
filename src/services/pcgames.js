@@ -43,7 +43,7 @@ export function onPc(live, account, now = Date.now()) {
  * `watch`: { sessions: [{ store, game, title, start, end, galaxy? }], playing: [{ store, game, title, start, galaxy? }], steam_user? },
  * times in ms by the PC's own clock. `live`: what each PC said it is playing, kept between messages.
  */
-export async function watched({ db, sync }, watch, { key, skew = 0, live, now = Date.now() }) {
+export async function watched({ db, sync }, watch, { key, skew = 0, live, now = Date.now(), withdraw = false }) {
   const list = (v, name) => {
     if (v == null) return [];
     if (!Array.isArray(v) || v.length > MOST) throw new HttpError(400, `${name} must be a list of at most ${MOST}`);
@@ -83,12 +83,15 @@ export async function watched({ db, sync }, watch, { key, skew = 0, live, now = 
   for (const x of [...sittings, ...playing]) x.account = ASKED.includes(x.platform) ? mine(x.g) : accounts[x.platform];
   const before = live.get(key);
   const ended = [...(before?.ended ?? []), ...sittings.filter((x) => ASKED.includes(x.platform) && x.account).map((x) => ({ id: x.account.id, ext: x.g.id, at: x.s.end }))].filter((x) => now - x.at < LAGS);
-  live.set(key, { at: now, playing, ended });
+  // A report belongs to the linked account at the time of the sighting. Do not hold
+  // account configuration in memory or lend an old sighting to a replacement account.
+  if (withdraw) live.delete(key);
+  else live.set(key, { at: now, playing: playing.filter(p => p.account?.enabled).map(p => ({ ...p, account: { id: p.account.id } })), ended });
   for (const [k, x] of live) if (now - x.at > STALE) live.delete(k);
   const all = [...live.values()].flatMap((x) => x.playing);
   for (const a of Object.values(accounts)) {
     if (!sync.presenceEnabled(a)) continue;
-    const on = all.filter((p) => p.platform === a.platform && !(a.platform === 'pcgames' && elsewhere(p.g))).map((p) => ({ extId: entryIn(a.platform, p.g), title: p.g.title, device: PC_STORE[p.g.store], start: p.start }));
+    const on = all.filter((p) => p.account.id === a.id && !(a.platform === 'pcgames' && elsewhere(p.g))).map((p) => ({ extId: entryIn(a.platform, p.g), title: p.g.title, device: PC_STORE[p.g.store], start: p.start }));
     const open = db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ended_at IS NULL').get(a.id);
     if (!on.length && !open) continue;
     sync.pushPresence(a, on, HEARTBEAT_SEC);
@@ -101,6 +104,8 @@ export async function watched({ db, sync }, watch, { key, skew = 0, live, now = 
     sync.seenOnPc(a, now);
     for (const p of on) unmemoized(db, db.prepare('UPDATE presence SET started_at = ?1 WHERE account_id = ?2 AND ext_id = ?3 AND ended_at IS NULL AND session_id IS NULL AND started_at > ?1').run(p.start, a.id, p.g.id));
   }
+  // A local control change is not a check-in from the PC.
+  if (withdraw) return { account: null, missing };
   for (const { g, s, platform, account: a } of sittings) {
     if (platform === 'pcgames' || !a || !sync.presenceEnabled(a)) continue;
     const ext = entryIn(platform, g);
