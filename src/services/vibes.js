@@ -31,7 +31,7 @@ const HARD = { Difficult: 0.8, Unforgiving: 1, 'Souls-like': 1 };
 // Read the time before matching a general mood. Wet weather alone is not evidence for noir.
 const DAY_NAME = '(?:mon|tues|wednes|thurs|fri|satur|sun)day';
 const RAIN = '(?:rain(?:y|ing)?|storm(?:y|ing)?|foggy|gloomy)';
-const rainy = (time) => new RegExp(String.raw`\b${RAIN}[- ](?:(?:this|${DAY_NAME}) )?(?:${time})s?\b`);
+const rainy = (time) => new RegExp(String.raw`\b${RAIN}(?: outside)?[- ](?:(?:this|${DAY_NAME}) )?(?:${time})s?(?: coffee)?\b`);
 const MORNING = {
   tags: { Relaxing: 1, Cozy: 0.9, Wholesome: 0.75, 'Farming Sim': 0.7, Casual: 0.55, Puzzle: 0.5, Nature: 0.5, 'Life Sim': 0.55 },
   not: { ...SCARY, ...HECTIC, ...HARD }, igdb: ['Puzzle'], words: /\b(?:relax|peaceful|co[sz]y|gentle|garden|farm)\w*/i,
@@ -51,23 +51,27 @@ export const VIBES = {
   'Rainy day': { say: new RegExp(String.raw`\b${RAIN}(?:[- ](?:day|weather|outside|${DAY_NAME}))*\b`), ...DAYTIME },
   'Before bed': { say: /\b(?:(?:quiet|relaxing|calm) )?(?:before (?:bed|sleep|bedtime)|bedtime|wind(?:ing)? down for bed)\b/, ...MORNING },
   'Low energy': { say: /\b(?:exhausted|worn out|drained|tired|low[- ]energy|burnt out|burned out|brain is fried)\b/, ...MORNING },
+  'Jump scares': { say: /\bjump[- ]?scares?\b/, tags: { 'Jump Scare': 1 }, igdb: [], words: /\bjump[- ]?scares?\b/i },
+  Roguelike: { say: /\brogue[- ]?likes?\b/, tags: { Roguelike: 1, 'Action Roguelike': 1 }, igdb: [], words: /\brogue[- ]?likes?\b/i },
+  Roguelite: { say: /\brogue[- ]?lites?\b/, tags: { Roguelite: 1 }, igdb: [], words: /\brogue[- ]?lites?\b/i },
   'Short sessions': { say: /\b(?:lunch break|coffee break|short (?:bursts?|sessions?)|pick[- ]up[- ]and[- ]play)\b/, tags: { Arcade: 1, Casual: 0.9, Puzzle: 0.7, Roguelite: 0.5, Short: 0.5 }, igdb: ['Arcade', 'Puzzle'], words: /\b(?:short (?:runs?|rounds?|sessions?)|quick (?:rounds?|sessions?))\b/i },
   Farming: { say: /\b(?:farming|farm)(?: sim(?:ulator)?s?)?\b/, tags: { 'Farming Sim': 1 }, igdb: [], words: /\b(?:farm|farmer|farming|harvest crops)\b/i },
   Violent: { say: /\b(?:violence|violent)\b/, tags: { Violent: 1, Gore: 1 }, igdb: [], words: /\b(?:violence|violent|gory|gore)\b/i },
   Gory: { say: /\b(?:gore|gory|blood and guts)\b/, tags: { Gore: 1 }, igdb: [], words: /\b(?:gore|gory|bloodshed)\b/i },
-  'Couch co-op': { say: /\b(?:couch|local|sofa|same[- ]screen) co[- ]?op\b/, tags: { 'Local Co-Op': 1 }, igdb: [], words: /\b(?:couch|local|sofa|same[- ]screen) co[- ]?op\b/i },
+  'Couch co-op': { say: /\b(?:(?:couch|local|sofa|same[- ]screen) co[- ]?op|co[- ]?op on (?:the )?(?:couch|sofa))\b/, tags: { 'Local Co-Op': 1 }, igdb: [], words: /\b(?:couch|local|sofa|same[- ]screen) co[- ]?op\b/i },
   'Online co-op': { say: /\bonline co[- ]?op\b/, tags: { 'Online Co-Op': 1 }, igdb: [], words: /\bonline co[- ]?op\b/i },
   'Snowed in': { say: /\b(?:snow(?:ed in|y|ing)?|winter(?:y)?|by the fire(?:place)?|fireplace)(?: (?:day|morning|afternoon|night|evening|weather|outside))*\b/, tags: { Snow: 1, Cozy: 0.8, 'Life Sim': 0.5, 'City Builder': 0.4, 'Story Rich': 0.2, Atmospheric: 0.35 }, not: { ...HECTIC }, igdb: [], words: /\b(?:snow|winter|frozen|ice)\w*/i },
   'Late night': { say: /\b(?:late(?: at)? night|midnight|after midnight|can'?t sleep|3 ?am|lights off|headphones on)\b/, tags: { Atmospheric: 0.6, Dark: 0.6, Noir: 0.8, Surreal: 0.5, Horror: 0.5, 'Great Soundtrack': 0.35, Cyberpunk: 0.6, Psychological: 0.6 }, not: { 'Family Friendly': 0.8, Cute: 0.5, 'Party Game': 0.8 }, igdb: ['Thriller', 'Horror'], words: /\b(?:night|dark|neon)\w*/i },
+  'Sunny morning': { say: new RegExp(String.raw`\bsunny (?:(?:${DAY_NAME}) )?morning\b`), ...SUNNY },
   'Quiet morning': { say: new RegExp(String.raw`\b(?:(?:quiet|slow|lazy|early|peaceful|coffee|${DAY_NAME}) ){0,2}mornings?(?: coffee)?\b`), ...MORNING },
   'Slow afternoon': { say: /\b(?:lazy|slow|quiet|sunday|saturday) afternoon\b/, ...DAYTIME },
   'Lazy Sunday': { say: /\b(?:lazy|slow|quiet) sunday\b/, ...DAYTIME },
   'Easygoing': { say: /\b(?:(?:lazy|slow|quiet|hungover|sick) (?:saturday|day|weekend|evening)|hangover|easygoing)\b/, ...DAYTIME },
-  'After work': { say: /\b(?:(?:after|long day(?: at)?|home from|hard day(?: at)?) (?:work|school)|(?:long|rough|bad|hard|stressful) (?:day|week)|wind(?:ing)? down|unwind)\b/, tags: { Relaxing: 1, Cozy: 0.9, Casual: 0.8, Arcade: 0.4, Funny: 0.3, Colorful: 0.35 }, not: { ...SCARY, ...HARD, Competitive: 0.9 }, igdb: ['Puzzle', 'Arcade'], words: /\b(?:relax|peaceful|cozy|simple)\w*/i },
+  'After work': { say: /\b(?:(?:after|long day(?: at)?|home from|hard day(?: at)?) (?:work|school)|(?:after (?:a )?)?(?:long|rough|bad|hard|stressful) (?:day|week)|wind(?:ing)? down|unwind)\b/, tags: { Relaxing: 1, Cozy: 0.9, Casual: 0.8, Arcade: 0.4, Funny: 0.3, Colorful: 0.35 }, not: { ...SCARY, ...HARD, Competitive: 0.9 }, igdb: ['Puzzle', 'Arcade'], words: /\b(?:relax|peaceful|cozy|simple)\w*/i },
   'Sunny evening': { say: /\b(?:summer(?:y)?|sunny|beach) (?:night|evening)\b/, ...SUNNY },
   'Summer day': { say: /\b(?:summer(?:y)?|sunny|beach|vacation|holiday)(?: (?:day|morning|afternoon|vibes?))*\b/, ...SUNNY },
   Spooky: { say: /\b(?:spook(?:y|ier)|creepy|eerie|haunted|halloween|ghosts?)\b/, tags: { Supernatural: 0.8, Horror: 0.7, 'Psychological Horror': 0.9, Gothic: 0.8, Lovecraftian: 0.9, 'Survival Horror': 0.8 }, igdb: ['Horror'], words: /\b(?:haunt|ghost|eerie|creepy|supernatural)\w*/i },
-  'Easy on the brain': { say: /\b(?:(?:turn|switch|shut)(?:ing)? (?:my |your )?brain off|brain off|mindless|no thinking|zone out|zoning out|podcast|while (?:watching|listening)(?: to)?(?: tv| a show| a podcast| music)?)\b/, tags: { Casual: 0.9, Relaxing: 0.7, Arcade: 0.6, Clicker: 0.9, Idler: 0.9, 'Bullet Heaven': 1, Addictive: 0.6, Destruction: 0.5, 'Action Roguelike': 0.35, 'Farming Sim': 0.7 }, not: { ...HARD, 'Story Rich': 0.6, Mystery: 0.8, 'Psychological Horror': 0.9 }, igdb: ['Arcade'], words: /\b(?:simple|casual|arcade)\w*/i },
+  'Easy on the brain': { say: /\b(?:(?:turn|switch|shut)(?:ing)? (?:my |your )?brain off|brain off|switch off|brainless|mindless|no thinking|zone out|zoning out|podcast|while (?:watching|listening)(?: to)?(?: tv| a show| a podcast| music)?)\b/, tags: { Casual: 0.9, Relaxing: 0.7, Arcade: 0.6, Clicker: 0.9, Idler: 0.9, 'Bullet Heaven': 1, Addictive: 0.6, Destruction: 0.5, 'Action Roguelike': 0.35, 'Farming Sim': 0.7 }, not: { ...HARD, 'Story Rich': 0.6, Mystery: 0.8, 'Psychological Horror': 0.9 }, igdb: ['Arcade'], words: /\b(?:simple|casual|arcade)\w*/i },
   Cozy: { say: /\b(?:co[sz](?:y|ier)|comfy|comforting|comfort|wholesome|heart-?warming|warm(?: and fuzzy)?|hygge|blanket)\b/, tags: { Cozy: 1, Wholesome: 1, Relaxing: 0.7, 'Life Sim': 0.6, 'Farming Sim': 0.8, Cute: 0.35, 'Family Friendly': 0.3, Decorating: 0.8 }, not: { ...SCARY, ...HECTIC, ...HARD, Dark: 0.8 }, igdb: [], words: /\b(?:cozy|cosy|charming|heartwarming|wholesome|peaceful)\b/i, lean: true },
   Relaxing: { say: /\b(?:quiet|relax(?:ing|ed|er)?|chill(?:ed|ing)?|calm(?:ing)?|peaceful|laid[- ]back|soothing|zen|low[- ]key|gentle|(?:no|low|stress)[- ](?:stress|free))\b/, tags: { Relaxing: 1, Cozy: 0.9, Casual: 0.45, Nature: 0.5, Fishing: 0.6, 'Farming Sim': 0.7, 'City Builder': 0.4 }, not: { ...SCARY, ...HECTIC, ...HARD }, igdb: [], words: /\b(?:relax|peaceful|calm|tranquil|serene)\w*/i, lean: true },
   Dark: { say: /\b(?:dark(?:er)?|grim|gritty|bleak|grimdark|oppressive)\b/, tags: { Dark: 1, 'Dark Fantasy': 0.9, Dystopian: 0.5, Gothic: 0.7, Lovecraftian: 0.7, Noir: 0.6, 'Psychological Horror': 0.6, 'Post-apocalyptic': 0.4 }, not: { 'Family Friendly': 1, Cute: 0.5, Cozy: 1 }, igdb: ['Horror'], words: /\b(?:dark|grim|bleak|brutal)\b/i, lean: true },
@@ -102,7 +106,7 @@ const NOT = /\b(?:not|no|without|nothing|isn't|except)(?: (?:too|a|an|any|very|r
 export function readVibes(text) {
   const vibes = []; const without = [];
   // "not too hard": what it must not be, first. Any other "not" is left for the words that follow it
-  text = text.replace(/\bno stress\b/g, 'low stress');
+  text = text.replace(/\bno stress\b/g, 'low stress').replace(/\bno thinking\b/g, 'mindless');
   text = text.replace(NOT, (no) => `${no.trimEnd()}\uE000`);
   for (const [name, re] of SAID) {
     const next = text.replace(re, (said, ...more) => {

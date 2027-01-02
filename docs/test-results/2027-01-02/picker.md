@@ -5,3 +5,9 @@
 - “I have 30 minutes” searched for words. Recognize a session budget separately from story length. Tapping another time replaces it and keeps any remaining search. Exact titles containing “Old” and “New” can still be found.
 - The phone picker could extend beyond the visible page. Size controls to the available card width, wrap the reasons beneath the cover and use two actions per row. Clearing the search field also clears applied words. Put permanent dismissal under More with Undo.
 - Four checks failed before the fixes. All 88 focused server checks passed with temporary libraries on Node 26. Added browser checks for 320, 360, 390 and 430 pixel widths, enlarged text, typed times, clearing and permanent dismissal. Browser results are tracked in the pull request. A physical Safari check remains separate.
+
+## More searches
+
+“Fantasy without dragons” was returning games about dragons. Unknown exclusions now remove matches from titles, tags and summaries instead of selecting them. When nothing supports an exclusion the picker reports it. These are catalog searches, not guarantees about a game's content.
+
+Added checks for chained exclusions, jump scares, roguelikes, short time entries, co-op on the couch and rainy morning coffee. Three checks failed before the follow-up. All 89 picker checks passed independently, and all 95 passed when combined with the first-choice changes in [#830](https://github.com/cmgfender/playtracker/pull/830).

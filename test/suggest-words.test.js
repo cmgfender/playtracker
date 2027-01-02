@@ -64,7 +64,7 @@ describe('picks for words, and for tonight', () => {
   });
 
   test('time for this session is distinct from story length, and exact game names still work', async () => {
-    for (const [q, expected] of [['I have 30 minutes', 30], ['I’ve got 45 min to play', 45], ['for half an hour', 30], ['a 20-minute session', 20], ['I have an hour', 60], ['90 mins to play', 90]]) {
+    for (const [q, expected] of [['I have 30 minutes', 30], ['I’ve got 45 min to play', 45], ['for half an hour', 30], ['a 20-minute session', 20], ['I have an hour', 60], ['90 mins to play', 90], ['got an hour', 60], ['15m', 15]]) {
       const r = await pick({ q, minutes: 120 });
       assert.equal(r.minutes, expected, q);
       assert.deepEqual(r.asked.ignored, [], q);
@@ -72,10 +72,20 @@ describe('picks for words, and for tonight', () => {
     }
     const r = await pick({ q: 'racing for 15 minutes', minutes: 120 });
     assert.deepEqual([titles(r), r.minutes, r.asked.session.rest], [['Race'], 15, 'racing']);
+    assert.deepEqual((await pick({ q: 'racing, 45 minutes' })).asked.session, { minutes: 45, rest: 'racing' });
+    assert.deepEqual((await pick({ q: '12 Minutes' })).asked.ignored, ['12', 'minutes']);
     assert.deepEqual(titles(await pick({ q: 'old quest' })), ['Old Quest']);
     assert.deepEqual(titles(await pick({ q: 'new quest' })), ['New Quest']);
     assert.equal((await pick({ q: 'under 5 hours', minutes: 120 })).minutes, 120);
     assert.deepEqual(titles(await pick({ q: 'puzzles or racing but no horror' })), ['Duo', 'Race']);
+  });
+
+  test('negated words never become positive search terms', async () => {
+    assert.deepEqual(titles(await pick({ q: 'fantasy without dragons' })), []);
+    assert.deepEqual(titles(await pick({ q: 'rpg but no dragons' })), []);
+    assert.deepEqual(titles(await pick({ q: 'no racing or puzzles' })), ['New Quest', 'Old Quest']);
+    assert.deepEqual(titles(await pick({ q: 'puzzles but no combat' })), ['Duo']);
+    assert.deepEqual(titles(await pick({ q: 'puzzle or racing' })), ['Duo', 'Race']);
   });
 
   test('not in the mood: left out, games like it lower, and by 4 in the morning nothing is left of it', async () => {

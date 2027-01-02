@@ -46,6 +46,12 @@ test('read the whole scene, including time of day and ordinary ways to say it', 
     ['a cozy farming sim', 'Farming, Cozy'], ['something like a movie', 'Story rich'], ['chill vibes', 'Relaxing'],
     ['no violence', 'Not violent'], ['nothing scary or stressful', 'Not tense, No horror'],
     ['no horror or gore', 'Not gory, No horror'], ['couch co-op', 'Couch co-op'], ['online co-op', 'Online co-op'],
+    ['co-op on the couch', 'Couch co-op'], ['something like a rainy morning', 'Rainy morning'],
+    ['after a long day', 'After work'], ['rainy morning coffee', 'Rainy morning'],
+    ['it’s raining outside this morning', 'Rainy morning'], ['sunny Saturday morning', 'Sunny morning'],
+    ['just want to switch off', 'Easy on the brain'], ['roguelikes', 'Roguelike'], ['roguelites', 'Roguelite'],
+    ['no jump scares', 'Not jump scares'], ['no stress', 'Relaxing'], ['no thinking', 'Easy on the brain'],
+    ['nothing too long', 'Up to 10 h to finish'], ['something I can finish in 5 hours', 'Up to 5 h to finish'],
   ]) {
     const q = parseAsk(query, 2027);
     assert.deepEqual([q.chips.join(', '), q.terms, q.like], [want, [], null], query);
