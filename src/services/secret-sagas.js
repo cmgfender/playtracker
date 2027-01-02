@@ -159,19 +159,37 @@ const unlocks = every.filter(r => r[4].text), endings = every.filter(r => !r[4].
 function follow(list, earn, close) {
   const steps = new Map(list.map(([id]) => [id, new Map()]));
   const byTitle = new Map(), done = new Set();
+  // A card whose step is the game alone asks no more of a game once it has that step.
+  const ofGame = x => !x.whole && !x.order && (x.key?.length ?? 0) < 2;
+  // Every text asked at once whether any of the open cards for any game wants it. Most say no.
+  let wanted, asked = -1;
   return {
-    // Play comes in order, so a card that has been found is settled.
-    open: card => !done.has(card[0]),
-    // The cards a title can count towards. Most achievements belong to none.
+    // The cards a title can count towards, less those settled: play comes in order, so one that has been found is.
     fits(title) {
       let found = byTitle.get(title);
       if (!found) {
         const t = plain(title);
-        byTitle.set(title, found = list.filter(([,,,, x]) => !x.title || x.title.test(t)));
+        byTitle.set(title, found = { plain: t, at: done.size, cards: list.filter(([key,,,, x]) => !done.has(key) && (!x.title || x.title.test(t))) });
+        found.named = found.cards.some(([,,,, x]) => x.title);
+      } else if (found.at !== done.size) {
+        found.at = done.size;
+        found.cards = found.cards.filter(([key]) => !done.has(key));
+        found.named = found.cards.some(([,,,, x]) => x.title);
       }
       return found;
     },
-    step([key,,,, x], id, title, text, day) {
+    /** Is there a card for any game that this text counts towards? */
+    wants(text) {
+      if (asked !== done.size) {
+        asked = done.size;
+        const open = list.filter(([key,,,, x]) => !x.title && !done.has(key)).map(([,,,, x]) => x.text);
+        // (flags are one expression's own: a rule that came to have any would need asking by itself)
+        wanted = !open.length ? null : open.some(text => text.flags) ? /(?:)/ : new RegExp(open.map(text => `(?:${text.source})`).join('|'));
+      }
+      return !!wanted?.test(text);
+    },
+    step(card, id, fit, text, day) {
+      const [key,,,, x] = card;
       const alone = x.whole?.test(text);
       if (!alone && x.text && !x.text.test(text)) return;
       const seen = steps.get(key);
@@ -185,7 +203,8 @@ function follow(list, earn, close) {
         done.add(key);
         return;
       }
-      const name = x.key ? x.key(plain(title), text) : 'once';
+      const name = x.key ? x.key(fit.plain, text) : 'once';
+      if (ofGame(x)) fit.cards = fit.cards.filter(c => c !== card);
       if (name == null || seen.has(name)) return;
       if (x.order) {
         const last = [...seen.values()].at(-1);
@@ -198,14 +217,15 @@ function follow(list, earn, close) {
   };
 }
 
-/** Dated achievements, oldest first. */
+/** Dated achievements, oldest first, `called` the plain() of their name. */
 export function sagaUnlocks(earn, close) {
   const watch = follow(unlocks, earn, close);
-  return ({ id, title, name, description, day }) => {
-    const cards = watch.fits(title).filter(watch.open);
-    if (!cards.length) return;
-    const text = plain(name) + ': ' + plain(description);
-    for (const card of cards) watch.step(card, id, title, text, day);
+  return ({ id, title, called, description, day }) => {
+    const fit = watch.fits(title);
+    if (!fit.cards.length) return;
+    const text = called + ': ' + plain(description);
+    if (!fit.named && !watch.wants(text)) return;
+    for (const card of fit.cards) watch.step(card, id, fit, text, day);
   };
 }
 
@@ -213,6 +233,8 @@ export function sagaUnlocks(earn, close) {
 export function sagaFinishes(rows, earn, close) {
   const watch = follow(endings, earn, close);
   for (const { id, title, day } of rows) {
-    if (day) for (const card of watch.fits(title).filter(watch.open)) watch.step(card, id, title, '', day);
+    if (!day) continue;
+    const fit = watch.fits(title);
+    for (const card of fit.cards) watch.step(card, id, fit, '', day);
   }
 }

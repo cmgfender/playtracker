@@ -128,10 +128,23 @@ export function encoreFinishes(rows, earn, close) {
   }
 }
 
+// The same from both ends begins and ends alike, and few names do. False only where the first and the last
+// letter or digit are plain ones that differ.
+function endsAlike(name) {
+  if (!name) return false;
+  let i = 0, j = name.length - 1;
+  while (i < j && PLAIN[name.charCodeAt(i)] === 0) i++;
+  while (i < j && PLAIN[name.charCodeAt(j)] === 0) j--;
+  const a = PLAIN[name.charCodeAt(i)], b = PLAIN[name.charCodeAt(j)];
+  return a === undefined || b === undefined || a === b;
+}
+// each ASCII character: itself in lower case for a letter or a digit, 0 for any other
+const PLAIN = Array.from({ length: 128 }, (_, c) => /[a-z0-9]/i.test(String.fromCharCode(c)) ? String.fromCharCode(c).toLowerCase().charCodeAt(0) : 0);
+
 /** Dated achievements, oldest first. */
 export function encoreUnlocks(earn, close) {
   const years = new Map();
-  let today, run = 0, from;
+  let today, run = 0, from, mirrored = false;
   return ({ id, name, day }) => {
     if (today?.day !== day) {
       if (today?.day === ago(day,1)) run++; else { run = 1; from = day; }
@@ -149,7 +162,11 @@ export function encoreUnlocks(earn, close) {
     if (today.ids.size === 4) close('uFive', day);
     if (today.ids.size === 5) earn('uFive', day, [...today.ids], 'Five games had something for you on one day.');
     if (++today.n === 50) earn('uDownpour', day, [...today.ids], 'This was the day’s 50th achievement.');
+    if (mirrored || !endsAlike(name)) return;
     const solid = [...(name || '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '')];
-    if (solid.filter(c => /\p{L}/u.test(c)).length >= 3 && solid.join('') === solid.toReversed().join('')) earn('uMirror', day, [id], `“${name.trim()}” is the same from both ends.`);
+    if (solid.filter(c => /\p{L}/u.test(c)).length >= 3 && solid.join('') === solid.toReversed().join('')) {
+      mirrored = true;
+      earn('uMirror', day, [id], `“${name.trim()}” is the same from both ends.`);
+    }
   };
 }
