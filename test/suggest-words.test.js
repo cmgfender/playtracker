@@ -63,6 +63,21 @@ describe('picks for words, and for tonight', () => {
     assert.equal((await pick()).asked, null);
   });
 
+  test('time for this session is distinct from story length, and exact game names still work', async () => {
+    for (const [q, expected] of [['I have 30 minutes', 30], ['I’ve got 45 min to play', 45], ['for half an hour', 30], ['a 20-minute session', 20], ['I have an hour', 60], ['90 mins to play', 90]]) {
+      const r = await pick({ q, minutes: 120 });
+      assert.equal(r.minutes, expected, q);
+      assert.deepEqual(r.asked.ignored, [], q);
+      assert.deepEqual(titles(r), titles(await pick({ minutes: expected })), q);
+    }
+    const r = await pick({ q: 'racing for 15 minutes', minutes: 120 });
+    assert.deepEqual([titles(r), r.minutes, r.asked.session.rest], [['Race'], 15, 'racing']);
+    assert.deepEqual(titles(await pick({ q: 'old quest' })), ['Old Quest']);
+    assert.deepEqual(titles(await pick({ q: 'new quest' })), ['New Quest']);
+    assert.equal((await pick({ q: 'under 5 hours', minutes: 120 })).minutes, 120);
+    assert.deepEqual(titles(await pick({ q: 'puzzles or racing but no horror' })), ['Duo', 'Race']);
+  });
+
   test('not in the mood: left out, games like it lower, and by 4 in the morning nothing is left of it', async () => {
     const score = async (id) => (await pick()).picks.find((p) => p.game_id === id);
     const before = await score(g.newer);
