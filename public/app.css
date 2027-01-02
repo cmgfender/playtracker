@@ -2066,6 +2066,28 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .subnav .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .subnav .chips::-webkit-scrollbar { display: none; }
 .subnav .chip { flex: none; text-decoration: none; }
+/* Library's Tidy up: a tool beside the tabs, not one of them. Square, tinted, with its own picture, at the far end */
+.subnav:has(> .subnav-tool) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.subnav:has(> .subnav-tool) > .chips { flex: 0 1 auto; min-width: 0; }
+#app .subnav-tool { position: relative; flex: none; margin-left: auto; min-height: 36px; padding: 0 12px; gap: 6px; border-color: transparent; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--accent-ink); font-size: 0.8125rem; text-decoration: none; }
+#app .subnav-tool .badge { background: var(--accent); color: var(--on-accent); }
+#app .subnav-tool svg { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  #app .subnav-tool { min-height: 44px; }
+  html.in-app #app .subnav-tool { min-height: 40px; }
+  .subnav-tool::after { content: ''; position: absolute; inset: -2px 0; } /* (as tall as the tabs beside it, and still 44px to a finger) */
+}
+#app .subnav-tool[aria-current] { border-color: var(--accent-ink); }
+@media (max-width: 480px) {
+  /* one row on a phone: its count sits on the corner, and the tabs stand a little closer */
+  html:not(.big-type) .subnav-tool .badge { position: absolute; top: -8px; right: -5px; min-height: 18px; min-width: 18px; justify-content: center; padding: 0 5px; font-size: 0.6875rem; line-height: 1; }
+  html:not(.in-app) .subnav:has(> .subnav-tool) > .chips { gap: 6px; }
+  .subnav:has(> .subnav-tool) { column-gap: 8px; }
+  html:not(.in-app) .subnav:has(> .subnav-tool) .chip { padding: 0 11px; }
+  html.in-app:not(.big-type) .subnav:has(> .subnav-tool) { flex-wrap: nowrap; }
+  html.in-app .subnav:has(> .subnav-tool) > .chips { flex: 1 1 auto; }
+  html.in-app:not(.big-type) .subnav:has(> .subnav-tool) .chip { flex: 1 1 auto; }
+}
 .you-year { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 16px 18px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 /* the two reviews stand side by side where there is room */
 .you-reviews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; margin-bottom: 16px; }
@@ -3607,7 +3629,7 @@ html.read-only :is(.memory-time, .memory-year) { display:none; }
    A library the app opened read-only (html.read-only): nothing that would change it shows */
 html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #lib-select, #st-log, [data-st-log],
   #checklist, .card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
-html.read-only .subnav[aria-label="Library"], html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
+html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
   #sys-reinfer, #log-clear, #lg-edit, #lg-del, #lg-suggested, #lg-eras:has(> .lg-empty), [data-era-add], [data-add-game], .sg-act [data-sg-act]:not([data-sg-act="again"]),
   .set-row:not([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none !important; }
 html.read-only :is(.card:has(> #g-notes:placeholder-shown), .onboard) { display: none; }

@@ -107,7 +107,7 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
 
   test('an iPad: the count in the chosen section can be read', async () => {
     for (const viewport of [{ width: 834, height: 1210 }, { width: 1210, height: 834 }]) {
-      const { page, close } = await inApp('/librarian', 'server', { viewport });
+      const { page, close } = await inApp('/library', 'server', { viewport });
       try {
         const c = await page.evaluate(() => {
           const chip = document.querySelector('.subnav .chip.on');
