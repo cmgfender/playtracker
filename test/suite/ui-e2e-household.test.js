@@ -5,6 +5,47 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, skipReason, startApp, openPage } from './helpers/ui-e2e-harness.js';
 
+test('Household • switching to recovery preserves labels, clears secrets and accepts a pasted code', {skip:skipReason || false,timeout:45000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-unlock-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});
+  t.after(()=>{ server.close(); fs.rmSync(dir,{recursive:true,force:true}); });
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const {page:owner}=await openPage(browser,server.origin);
+  await owner.request.post(server.origin+'/api/v1/auth/login',{data:{password:'home server'}});
+  const setup=await owner.request.post(server.origin+'/api/v1/household/setup',{
+    headers:{'X-Vestigo-Household':'1'},data:{household:'Family',name:'Rae',current:'home server',password:'my owner pass'},
+  });
+  assert.equal(setup.status(),200);
+  const {recovery}=await setup.json();
+  const {page}=await openPage(browser,server.origin,{viewport:{width:360,height:800}});
+  await page.goto(server.origin+'/');
+  const field=name=>page.locator(`.hh-welcome [name=${name}]`);
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  assert.equal(await field('name').getAttribute('autocomplete'),'username');
+  assert.equal(await field('password').getAttribute('autocomplete'),'current-password');
+  await field('name').fill('Rae');
+  await field('device').fill('Kitchen tablet');
+  await field('password').fill('old example');
+  await click('Forgot password?');
+  assert.equal(await field('password').getAttribute('autocomplete'),'new-password');
+  assert.equal(await field('password').inputValue(),'');
+  await field('code').fill('discard me');
+  await field('password').fill('also discard');
+  await click('Use password');
+  assert.equal(await field('password').inputValue(),'');
+  assert.equal(await field('name').inputValue(),'Rae');
+  assert.equal(await field('device').inputValue(),'Kitchen tablet');
+  await click('Forgot password?');
+  assert.equal(await field('code').inputValue(),'');
+  await field('code').fill(' '+recovery+' ');
+  await field('password').fill('a new password');
+  await click('Reset password');
+  await page.locator('dialog[open] .hh-code').waitFor();
+  await click('I’ve saved it');
+  await page.locator('.shell').waitFor();
+});
+
 test('Household • a phone joins, the tablet locks, each opens only their own games', {skip:skipReason || false, timeout:60000}, async t=>{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-join-'));
   const server = await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});
@@ -39,6 +80,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(page,'Set up household');
   await dialog.getByLabel('Household name').fill('The Back Row');
   await dialog.locator('[name=name]').fill(name);
+  assert.equal(await dialog.locator('[name=current]').getAttribute('maxlength'),'1024');
   await dialog.locator('[name=current]').fill('home server');
   await dialog.locator('[name=password]').fill(personal);
   await click(dialog,'Set up household');
@@ -74,6 +116,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   assert.equal(await page.getByText(title).count(),0);
   const began=Date.now();
   await click(page,'Sam, Ocean');
+  assert.equal(await page.locator('.hh-welcome [name=password]').getAttribute('autocomplete'),'current-password');
   await page.locator('[name=password]').fill('Sam’s example');
   await click(page,'Unlock');
   await page.locator('.shell').waitFor();
