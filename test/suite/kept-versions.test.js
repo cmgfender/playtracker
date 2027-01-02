@@ -1,5 +1,5 @@
 // The versions a page is given for removing an account or deleting a game (removal_version, delete_version) are
-// kept while nothing they stand for changes (services/stats.js holdingMemo, sessionMemo): each thing
+// kept while nothing they stand for changes (services/holdings.js, services/stats.js sessionMemo): each thing
 // that would be removed must still change them, and nothing else may.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,6 +40,31 @@ test("an account's removal version stands for its own copies, sessions and unloc
   assert.deepEqual(await changed('UPDATE entries SET excluded = 1 WHERE id = 2'), ['two', 'b']);
   assert.deepEqual(await changed("UPDATE games SET notes = 'mine' WHERE id = 1"), ['a'], "a game's note outlives unlinking, not deleting");
   assert.deepEqual(await changed("UPDATE accounts SET name = 'Renamed' WHERE id = 1"), ['one']);
+});
+
+test("an account's removal version is the same whether its copies were read in parts as they changed or all at once", async (t) => {
+  const { db, get } = await library(t);
+  const more = db.prepare("INSERT INTO entries(id, account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, ?, 'steam', ?, 'A', 5, 1)");
+  for (let i = 3; i <= 150; i++) more.run(i, 1 + (i % 2), 1 + (i % 2), String(1000 + i));
+  const read = async () => (await get('/accounts')).map((a) => a.removal_version);
+  let was = await read();
+  const changed = async (sql) => { db.exec(sql); const is = await read(); const out = is.map((v, i) => v !== was[i]); was = is; return out; };
+  const session = (entry) => `INSERT INTO sessions(entry_id, minutes, started_at, ended_at, kind, source, created_at) VALUES (${entry}, 7, 1000000, 2000000, 'play', 'sync', 1)`;
+  assert.deepEqual(await changed(session(40)), [true, false], 'the 40th copy is of the first account');
+  assert.deepEqual(await changed(session(41)), [false, true]);
+  assert.deepEqual(await changed('UPDATE sessions SET entry_id = 140 WHERE entry_id = 41'), [true, true], 'moved from one account to the other');
+  assert.deepEqual(await changed("INSERT OR IGNORE INTO achievements(entry_id, ach_id, name, unlocked, first_seen_at, updated_at) VALUES (140, 'z', 'Z', 1, 1, 1)"), [true, false]);
+  assert.deepEqual(await changed("INSERT OR IGNORE INTO achievements(entry_id, ach_id, name, unlocked, first_seen_at, updated_at) VALUES (140, 'w', 'W', 1, 1, 1)"), [true, false], 'a second one in the same part');
+  assert.deepEqual(await changed('DELETE FROM entries WHERE id = 150'), [true, false]);
+  assert.deepEqual(await changed('UPDATE entries SET account_id = 2 WHERE id = 100'), [true, true]);
+  // taken back, the library is as it was, and so is the version
+  db.exec(`BEGIN; ${session(60)}`);
+  assert.notDeepEqual(await read(), was);
+  db.exec('ROLLBACK');
+  assert.deepEqual(await read(), was);
+  // a part read again is as it was read the first time
+  db.exec("UPDATE sessions SET note = 'x'; UPDATE sessions SET note = NULL");
+  assert.deepEqual(await read(), was);
 });
 
 test('proof of launch day: the first real unlock and tracked day of the copies that count', async (t) => {
