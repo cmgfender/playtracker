@@ -505,6 +505,8 @@ for (const runtime of ['server','ios']) {
 
 for (const runtime of ['server','ios']) {
   test(runtime+' • the progress editor never turns a year into an exact start or finish',async t=>{
+    // The current year needs room for a two-hour memory, even on New Year's Day.
+    t.mock.timers.enable({ apis:['Date'], now:new Date(2027,0,1,12).getTime() });
     const s=await setup(t,runtime);
     const batch=await s.ok(bulk,save({...smash,status:null}));
     const id=batch.game_ids[0];

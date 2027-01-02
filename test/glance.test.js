@@ -5,7 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
-import { widgetCover, bestWeek } from '../src/services/glance.js';
+import { glance, widgetCover, bestWeek } from '../src/services/glance.js';
 
 // Wednesday 2026-03-18 15:00 local
 const NOW = local(2026, 3, 18, 15);
@@ -94,6 +94,33 @@ describe('the glance', () => {
     const x = await h.get('/glance');
     if (x.up_next) assert.notEqual(x.up_next.game_id, x.playing.game_id);
   });
+});
+
+test('a live game outside the five leaders keeps its own last seven days', async () => {
+  const h = await startApp();
+  try {
+    const now = Date.now();
+    const day = (daysAgo) => { const d = new Date(now); d.setDate(d.getDate() - daysAgo); d.setHours(10, 0, 0, 0); return d.getTime(); };
+    const game = await addGame(h, 'Back in rotation');
+    const live = (game_id) => glance(h.db, { now, nowPlaying: [{ game_id, title: 'Back in rotation', minutes: 7 }] });
+    assert.equal(live(game).playing.week_minutes, 0);
+    for (let i = 0; i < 6; i++) {
+      const id = await addGame(h, 'Leader ' + i);
+      await logSession(h, id, day(1) + i * 3600000, 40 + i);
+    }
+    await logSession(h, game, day(7), 120);
+    await logSession(h, game, day(6), 14);
+    await logSession(h, game, day(2), 9);
+    const result = live(game);
+    assert.equal(result.week.games.length, 3);
+    assert.ok(!result.week.games.some(g => g.game_id === game));
+    assert.equal(result.playing.live, true);
+    assert.equal(result.playing.minutes_now, 7);
+    assert.equal(result.playing.week_minutes, 23);
+    await logSession(h, game, day(3), 2);
+    assert.equal(live(game).playing.week_minutes, 25);
+    assert.equal(glance(h.db, { now }).playing.week_minutes, 45);
+  } finally { await h.close(); }
 });
 
 test('covers come at a widget size, https only', () => {
