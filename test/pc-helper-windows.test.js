@@ -135,7 +135,12 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     const install = (code, confirm) => run('powershell.exe', ['-NoProfile', '-Command', `
       function Read-Host {
         param([string]$Prompt, [switch]$AsSecureString)
-        if ($AsSecureString) { return ConvertTo-SecureString $env:TEST_CODE -AsPlainText -Force }
+        if ($AsSecureString) {
+          $answer = [System.Security.SecureString]::new()
+          foreach ($letter in $env:TEST_CODE.ToCharArray()) { $answer.AppendChar($letter) }
+          $answer.MakeReadOnly()
+          return $answer
+        }
         if ($Prompt -like 'Install for*') { return $env:TEST_CONFIRM }
       }
       & '${file}'
@@ -156,6 +161,25 @@ describe('the helper on Windows', { skip, timeout: 900_000 }, () => {
     assert.ok(seen.some(x => x.url === '/api/v1/galaxy/report' && JSON.parse(x.body).share === 'pcgames'));
     assert.ok(!seen.some(x => JSON.stringify(x).includes(token) || JSON.stringify(x).includes(code)));
     await stopHelper();
+
+    // The original remote server could be offline. Setup must not silently
+    // replace queued sessions or send them to the new server.
+    const state = path.join(home, 'state.txt');
+    const settings = path.join(home, 'settings.txt');
+    const old = fs.readFileSync(state), original = fs.readFileSync(settings);
+    try {
+      for (const kind of ['played', 'playing']) {
+        const pending = Buffer.from(kind + '\t10000\t90000\t0\tea\tsynthetic\tPending game\r\n');
+        fs.writeFileSync(state, Buffer.concat([old, pending]));
+        seen.length = 0;
+        const cancelled = await install(code, 'Y'); // no answer to the separate discard question
+        assert.match(cancelled, /unsent or unfinished play/);
+        assert.deepEqual(fs.readFileSync(state), Buffer.concat([old, pending]));
+        assert.deepEqual(fs.readFileSync(settings), original);
+        assert.equal(seen.length, 0);
+        assert.deepEqual(await pids(), []);
+      }
+    } finally { fs.writeFileSync(state, old); }
   });
 
   // Exercise the real menu callbacks in a disposable process. No remote control endpoint in the installer.

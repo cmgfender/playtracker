@@ -14,10 +14,13 @@ The Windows file is the same for all users. The setup code carries the server or
 - Another computer’s heartbeat could revive an old player’s game after reconnecting an account. Each sighting now keeps the original account ID. The cached list no longer retains account configuration.
 - A reused pairing number could inherit another computer’s last launcher scan. The server clears it when disconnecting and before returning a new pairing.
 - Pausing a computer could stamp a successful sync. Withdrawing presence now skips the sync bookkeeping. A sessions-only report ignores live titles. Galaxy-only reports ignore stale game detection data.
+- Replacing the local setup writes a new queue. If any play is pending or still open, setup now stops by default before touching the running tracker. It checks again after stopping the old process. Only an explicit discard allows the installer to drop saved play. No session is copied to another library.
 - An unavailable launcher could prevent the tray from sending a change in sharing. The tray can now withdraw live play without submitting a library reading.
 
 ## Checks
 
 - Nine new connection and sharing cases failed before correction. A separate unavailable-launcher case also failed. The two focused suites pass all 53 cases locally on Node 26 with synthetic libraries and in-process HTTP.
 - A password-protected fixture served the exact Windows file. Tested setup code round trips for a named Linux host, LAN IPv4, HTTPS and IPv6, plus non-ASCII folders, loopback warnings and retrying a completed session without duplicating the hour.
-- Browser checks exercise the Windows download and the command alternative on desktop and phone. Windows checks exercise cancellation, stale files and actual setup through a separate HTTP endpoint. These need the platform jobs. A physical Windows gaming PC talking to a separate Linux machine remains a hands-on check.
+- The three server suites including the GOG parser passed 73 checks. A separate simulation exercised 216 combinations of controls, server origins and clipboard support. These simulations do not render a browser.
+- Two simulated PCs delivered 72 sessions before and after restarts, pauses, retries and replacement keys. All 5,400 minutes stayed attached to the expected sessions. The server's prepared assets returned the same Windows file across 12 combinations of host header and compression.
+- Browser checks exercise the Windows download and the command alternative on desktop and phone. Windows checks exercise cancellation, stale files, pending play and actual setup through a separate HTTP endpoint. These need the platform jobs. A physical Windows gaming PC talking to a separate Linux machine remains a hands-on check.

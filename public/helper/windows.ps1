@@ -1075,9 +1075,28 @@ if ($Key -eq 'prompt') {
   $secret.Dispose()
 }
 if ($Server -notmatch '^https?://[^\s/"]+[^\s"]*$' -or -not $Key) { Write-Warning 'Copy the whole line from Vestigo, under Accounts, and paste it here again.'; return }
+function Test-PendingPlay {
+  $state = Join-Path $Home_ 'state.txt'
+  return (Test-Path -LiteralPath $state) -and (Select-String -LiteralPath $state -Pattern '^(played|playing)\t' -Quiet)
+}
+
 $had = Test-Path -LiteralPath (Join-Path $Home_ 'settings.txt')
+# An installer starts with a new identity and empty state. Never silently
+# erase offline sessions or transfer the old player's games to a new library.
+$discard = Test-PendingPlay
+if ($discard) {
+  Write-Warning 'This PC still has unsent or unfinished play. Replacing the tracker will discard it.'
+  Write-Host 'To keep your play, press Enter. Finish your game and wait for the current tracker to sync, then try again.'
+  if ((Read-Host 'Only type DISCARD if you want to lose the pending play') -cne 'DISCARD') { return }
+}
 try {
   Stop-Helper
+  # The tray may have saved a session between the first check and stopping.
+  if (-not $discard -and (Test-PendingPlay)) {
+    Write-Warning 'New play is waiting to sync. Setup stopped to keep it safe. Try again after it syncs.'
+    if ($had) { Start-Helper }
+    return
+  }
   New-Helper
   if (Set-Helper) {
     Start-Helper
