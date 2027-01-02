@@ -765,3 +765,34 @@ test('the game played last: the latest tracked day not of a hidden game, and of 
     assert.equal(last(), 'Briar');
   } finally { db.close(); }
 });
+
+test('Home Assistant shows the other accounts even if one sign-in or sync date is out of range', t => {
+  const db = openDb(':memory:'); t.after(() => db.close());
+  const now = new Date(2026, 5, 10, 12).getTime();
+  const add = db.prepare("INSERT INTO accounts(platform, name, created_at, config, state, last_sync_at) VALUES ('psn', ?, 1, '{}', ?, ?)");
+  const state = end => JSON.stringify({ refresh_token: 'private test value', refresh_expires_at: end });
+  add.run('Expired metadata', state(1e20), now);
+  add.run('New pairing', state(now + HOUR), 1e20);
+  add.run('No refresh', JSON.stringify({ refresh_expires_at: now + HOUR }), null);
+  const first = homeState(db, { now }).accounts;
+  assert.equal(first.length, 3);
+  assert.equal(first[0].sign_in_ends, null);
+  assert.equal(first[1].last_sync, null);
+  assert.equal(first[1].sign_in_ends, new Date(now + HOUR).toISOString());
+  assert.equal(first[2].sign_in_ends, null);
+  assert.ok(!JSON.stringify(first).includes('private test value'));
+  db.prepare("UPDATE accounts SET last_status='error', state=? WHERE name='New pairing'").run(state(now + 2 * HOUR));
+  const second = homeState(db, { now }).accounts;
+  assert.equal(second[1].ok, false);
+  assert.equal(second[1].sign_in_ends, new Date(now + 2 * HOUR).toISOString());
+});
+
+test('weekly trophies include exactly seven local dates and never tomorrow', t => {
+  const db = openDb(':memory:'); t.after(() => db.close());
+  const now = new Date(2026, 5, 10, 12).getTime();
+  db.exec("INSERT INTO games(id,title,norm_title,created_at,updated_at) VALUES (1,'Fez','fez',1,1); INSERT INTO entries(id,game_id,platform,ext_id,title,first_seen_at) VALUES (1,1,'manual','Fez','Fez',1)");
+  const add = db.prepare("INSERT INTO achievements(entry_id,ach_id,name,unlocked,unlocked_at,first_seen_at,updated_at) VALUES (1,?,'First',1,?,1,1)");
+  for (const day of [3, 4, 10, 11]) add.run('day' + day, new Date(2026, 5, day).getTime());
+  assert.equal(homeState(db, { now }).trophies_week, 2);
+  assert.equal(homeState(db, { now: new Date(2026, 5, 11, 1).getTime() }).trophies_week, 2);
+});
