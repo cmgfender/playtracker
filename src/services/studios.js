@@ -165,13 +165,13 @@ function picksFor(items, lines, now) {
   return picks;
 }
 
-/** What the list of studios shows of a well-known one besides its time: { look, home, since, mainline, steps, pick }. */
+/** What the list of studios shows of a well-known one besides its time: { aliases (its other names), look, home, since, mainline, steps, pick }. */
 export function studioBrief(db, id, { now = Date.now() } = {}) {
   const s = knownStudio(id);
   if (!s) return {};
   const items = studioIndex(db, { now }).items.get(s.id) || blank(s);
   const pick = picksFor(items, linesOf(s, items), now)[0];
-  return { look: s.look, home: s.home || null, since: s.since, mainline: mainlineOf(items), steps: [...items].sort(byRelease).map((it) => STEP[it.state] || '-').join(''),
+  return { aliases: s.credits || [], look: s.look, home: s.home || null, since: s.since, mainline: mainlineOf(items), steps: [...items].sort(byRelease).map((it) => STEP[it.state] || '-').join(''),
     pick: pick ? { title: pick.title, year: pick.year, why: pick.why, ...(pick.line ? { line: pick.line } : {}) } : null };
 }
 
