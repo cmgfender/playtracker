@@ -5,7 +5,9 @@ import { startApp, addGame, local, logSession } from './suite/helpers/sessions-s
 test('developer histories include one-offs and shared credits without importing publisher or series guesses', async t => {
   const h = await startApp();
   t.after(() => h.close());
-  assert.deepEqual(await h.get('/legends/developers'), { items: [] });
+  const none = await h.get('/legends/developers');
+  assert.deepEqual(none.items, []);
+  assert.ok(none.others.length > 40, 'the well-known studios are there to look at');
   const a = await addGame(h, 'Spring');
   const b = await addGame(h, 'Summer');
   const c = await addGame(h, 'Autumn');

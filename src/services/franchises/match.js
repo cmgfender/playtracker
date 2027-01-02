@@ -127,7 +127,7 @@ function byTitle(g) {
 
 const bares = new Map();
 /** A title without what tells its editions apart, and whether there was any of that: { key, marked }. Each worked out once, as entryOf's are. */
-function bareOf(name) {
+export function bareOf(name) {
   let b = bares.get(name);
   if (b) return b;
   const title = yearless(name);

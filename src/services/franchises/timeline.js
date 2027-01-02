@@ -10,7 +10,7 @@ const RANK = { finished: 5, playing: 4, played: 3, dropped: 2, owned: 1, wanted:
 // yours: anything but missing, or only on your wish list
 const HAVE = (s) => s !== 'missing' && s !== 'wanted';
 // (a game told in parts - see parts.js - is in it once for each: `uid` tells them apart, `id` is the game's)
-const pub = (g) => g && ({ id: g.id, uid: g.uid || String(g.id), title: g.title, cover_url: g.cover_url, minutes: g.minutes, status: g.status, state: g.state, platforms: g.platforms, first_day: g.first_day, last_day: g.last_day, complete: g.complete,
+export const pub = (g) => g && ({ id: g.id, uid: g.uid || String(g.id), title: g.title, cover_url: g.cover_url, minutes: g.minutes, status: g.status, state: g.state, platforms: g.platforms, first_day: g.first_day, last_day: g.last_day, complete: g.complete,
   ...(g.part ? { part: g.part } : {}) });
 const ref = (it) => ({ key: it.key, title: it.title, year: it.year, kind: it.kind, state: it.state, game_id: it.game?.id ?? null });
 const firstYear = (g) => (g.first_day ? Number(g.first_day.slice(0, 4)) : g.last_day ? Number(g.last_day.slice(0, 4)) : null);
