@@ -495,7 +495,13 @@ export async function insights(view, stale) {
   let jumping = 0; // the button being followed: sections passed on the way wait, or they'd grow and push the one asked for away
   let jumps = 0;
   /** Resolves when the page stands still. */
-  const still = async () => { for (let y = NaN; y !== scrollY && !stale();) { y = scrollY; await new Promise((ok) => { setTimeout(ok, 120); }); } };
+  const still = async () => {
+    for (let y = NaN; y !== scrollY && !stale();) {
+      y = scrollY;
+      await new Promise((ok) => { setTimeout(ok, 120); });
+      for (let n = 0; n < 3; n++) await new Promise((ok) => { requestAnimationFrame(ok); }); // (a busy page lets 120 ms pass without moving)
+    }
+  };
   async function jump(id) {
     const sec = $(`#ins-${id}`);
     const my = jumping = ++jumps;
@@ -508,7 +514,13 @@ export async function insights(view, stale) {
     if (jumping === my) jumping = 0;
     if (!jumping) for (const s of secs) if (near(s)) load(s.dataset.sec);
     await drawn; // (the last sections: the page is long enough only now)
-    if (!touched.signal.aborted && my === jumps && !stale()) sec.scrollIntoView({ behavior: 'instant', block: 'start' });
+    // (until it stays: a smooth scroll a busy page had not finished goes on from there, past the section)
+    for (let n = 0, top = NaN; n < 8 && !touched.signal.aborted && my === jumps && !stale(); n++) {
+      if (Math.abs(sec.getBoundingClientRect().top - top) < 2) break;
+      sec.scrollIntoView({ behavior: 'instant', block: 'start' });
+      top = sec.getBoundingClientRect().top;
+      await still();
+    }
     touched.abort();
   }
   const io = new IntersectionObserver((es) => { if (!jumping) for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
@@ -640,8 +652,9 @@ registerChart('erastrip', ({ eras: reigns, from, to, through }, opts, box) => {
   // the rest of the year (Year in review): months still to come
   if (monthNo(to) < last) marks += `<rect class="era-future" x="${r1(x0(to) + mw + gap / 2)}" y="0.5" width="${r1((last - monthNo(to)) * mw - gap)}" height="${H - 1}" rx="7"/>`;
   for (const e of eras) {
-    const x = x0(e.from) + gap / 2;
-    const w = Math.max(1, e.months * mw - gap);
+    // (by year, a year that has only begun would be a sliver nobody can press: it takes a little of the year before)
+    const w = Math.max(yearly ? 5 : 1, e.months * mw - gap);
+    const x = Math.max(0, Math.min(x0(e.from) + gap / 2, W - gap / 2 - w));
     const rect = `x="${r1(x)}" y="0" width="${r1(w)}" height="${H}" rx="${r1(Math.min(7, w / 3))}"`;
     const tip = esc(yearly ? yearTip(e) : eraTip(e));
     if (e.kind === 'break') {
