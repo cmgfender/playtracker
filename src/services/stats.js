@@ -290,17 +290,37 @@ export function* playRange(db, alias, opts, sql) {
 // publish a complete, small answer. Breaking out of a report closes SQLite's iterator.
 function* rangeRows(db, cache, sql, from) {
   const query = sql(from.sql);
-  const key = `rows:${query}:${JSON.stringify(from.args)}`;
+  const key = `range:${query}:${JSON.stringify(from.args)}`;
   if (OTHER_TABLES.test(query)) cache = null;
   const hit = cache?.get(key);
   if (hit) { yield* hit; return; }
   let keep = cache ? [] : null;
   for (const row of scanRows(db, query, ...from.args)) {
-    if (keep && keep.length >= KEEP_ROWS) keep = null;
+    if (keep && keep.length + 1 >= RANGE_LIMIT) keep = null;
     if (keep) keep.push(FREEZE ? deepFreeze(row) : row);
     yield row;
   }
-  if (keep) remember(cache, key, FREEZE ? Object.freeze(keep) : keep);
+  if (keep) keepRange(cache, key, keep);
+}
+
+// A library-wide aggregate can have a few thousand games. Re-reading it for
+// every page uses more memory than keeping it. Share a row budget across date
+// ranges in each generation so changing filters cannot fill all 300 slots
+// with thousands of rows apiece.
+const RANGE_LIMIT = SMALL ? 501 : 5000;
+const RANGE_BUDGET = SMALL ? 2000 : 20000;
+function keepRange(cache, key, rows) {
+  let count = rows.length;
+  for (const [name, value] of cache) if (typeof name === 'string' && name.startsWith('range:')) count += value.length;
+  if (count > RANGE_BUDGET) {
+    for (const [name, value] of cache) {
+      if (typeof name !== 'string' || !name.startsWith('range:')) continue;
+      cache.delete(name);
+      count -= value.length;
+      if (count <= RANGE_BUDGET) break;
+    }
+  }
+  remember(cache, key, FREEZE ? Object.freeze(rows) : rows);
 }
 
 const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;

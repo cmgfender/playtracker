@@ -14,7 +14,7 @@ function fixture(t, count) {
     INSERT INTO play_days(day,game_id,minutes) VALUES('2020-01-01',0,4)`);
   let calls = 0;
   db.function('countRead', x => { calls++; return x; });
-  const read = () => playRange(db, 'p', {}, from => 'SELECT game_id, countRead(minutes) m ' + from);
+  const read = (opts = {}) => playRange(db, 'p', opts, from => 'SELECT game_id, countRead(minutes) m ' + from);
   return { db, read, calls: () => calls };
 }
 
@@ -42,4 +42,16 @@ test('abandoning a range closes its cursor and cannot cache a partial answer', t
   assert.equal(calls() - n, SMALL ? 5 : 1);
   db.exec('UPDATE play_days SET minutes=7 WHERE game_id>0; UPDATE play_state SET play=3, past=2');
   assert.equal([...read()].reduce((total, row) => total + row.m, 0), 37);
+});
+
+test('nearby range filters reuse the newest summary and evict older rows within a shared budget', t => {
+  const size = SMALL ? 400 : 4000;
+  const { read, calls } = fixture(t, size);
+  const range = day => [...read({ fromDay: '2019-12-0' + day })];
+  for (let day = 1; day <= 6; day++) assert.equal(range(day).length, size + 1);
+  const n = calls();
+  assert.equal(range(6).length, size + 1);
+  assert.equal(calls(), n, 'a recent range should not need another scan');
+  assert.equal(range(1).length, size + 1);
+  assert.ok(calls() >= n + size, 'the oldest summary should be evicted');
 });
