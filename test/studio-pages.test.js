@@ -27,6 +27,7 @@ test('a well-known studio is found with no credit, under any of its names, and k
   const { items, others } = await h.get('/legends/developers');
   const from = items.find((s) => s.name === 'FromSoftware');
   assert.equal(from.minutes, 600);
+  assert.ok(from.aliases.includes('From Software'), 'with its other names, as the ones you have nothing of');
   assert.equal(from.mainline.played, 1);
   assert.equal(from.steps.length, from.mainline.total);
   assert.equal([...from.steps].filter((c) => c !== '-').length, 1);
