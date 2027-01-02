@@ -54,9 +54,9 @@ describe('Vestigo web UI: a large library', { skip: skipReason || false }, () =>
     const h = await visit('/achievements', '/achievements/overview', (o) => {
       const unlock = { game_id: 1, title: 'Game', name: 'First', platform: 'steam', percent: 5, unlocked_at: Date.now() };
       o.totals = { ...o.totals, unlocked: 40, total: 80, percent: 50, games: 4 };
-      o.recent = [unlock]; o.rarest = [unlock]; o.completed = []; o.closest = Array.from({ length: 4 }, () => game);
+      o.recent = [unlock]; o.closest = [game]; o.completed = []; o.rarest = Array.from({ length: 4 }, () => unlock);
     });
-    const m = await h.page.locator('#ao-close').evaluate((card) => ({
+    const m = await h.page.locator('#ao-rarest').evaluate((card) => ({
       card: card.getBoundingClientRect().width, row: card.parentElement.getBoundingClientRect().width,
       tops: [...card.querySelectorAll('.item')].map((e) => Math.round(e.getBoundingClientRect().top)) }));
     assert.equal(Math.round(m.card), Math.round(m.row));
