@@ -14,14 +14,14 @@ import { SCHEMA_VERSION } from '../src/db.js';
 const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
 const sam = { name:'Sam', password:'Sam plays here', device:'Phone' };
 const quiet = { info(){}, warn(){}, error(){} };
-async function fixture(t) {
+async function fixture(t, serverPassword=owner.current) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-family-'));
   const dbFile = path.join(folder, 'vestigo.db');
   const dir = dbFile + '.household';
   let app, base;
   async function restart(file = dbFile) {
     app?.close();
-    app = createApp({ dbFile:file, password:owner.current, scheduler:false, log:quiet });
+    app = createApp({ dbFile:file, password:serverPassword, scheduler:false, log:quiet });
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     base = 'http://127.0.0.1:' + app.server.address().port + '/api/v1/';
   }
@@ -60,6 +60,15 @@ async function fixture(t) {
   }
   return { alex:client(), client, base:() => base, restart, stop:()=>app.close(), dir, dbFile, root:app.app };
 }
+
+test('the longest supported solo password works through setup and the first private unlock', async t => {
+  const current='p'.repeat(1024);
+  const { alex, client }=await fixture(t,current);
+  await alex.request('auth/login',{password:current});
+  await alex.act('setup',{...owner,current});
+  const result=await client().act('unlock',{name:owner.name,password:owner.password,device:'My phone'});
+  assert.equal(result.me.name,owner.name);
+});
 
 test('solo library survives a failed recovery copy, migration and restart. A server cookie is not a member grant', async t => {
   const {alex, client, restart, dir} = await fixture(t);
@@ -1212,4 +1221,35 @@ test('Remember old games keeps a separate draft for each household member throug
   assert.deepEqual((await guest.request(path)).data.maybes,['gba:Advance Wars']);
   assert.equal((await alex.request('games')).total,0);
   assert.equal((await guest.request('games')).total,0);
+});
+
+test('a repeated unlock replaces only this member’s locked record on this screen', async t => {
+  const {alex,client,dir,restart}=await fixture(t);
+  const {me}=await alex.setup();
+  const other=client(), phone=client();
+  await alex.add(other);
+  await phone.act('unlock',owner);
+  const records=()=>{
+    const db=new DatabaseSync(path.join(dir,'members.db'),{readOnly:true});
+    try { return db.prepare('SELECT member,token IS NULL locked FROM devices').all(); }
+    finally { db.close(); }
+  };
+  await alex.act('switch');
+  await alex.act('unlock',sam);
+  await alex.act('lock');
+  await restart();
+  assert.equal((await alex.request('auth/status')).household.people.length,2);
+  for(let i=0;i<4;i++) {
+    await alex.act('unlock',owner);
+    assert.equal(records().filter(r=>r.member===me.id).length,2);
+    assert.equal(records().filter(r=>r.member!==me.id && r.locked).length,1);
+    await alex.act('lock');
+  }
+  await alex.act('unlock',sam);
+  assert.equal(records().length,4);
+  assert.equal((await phone.request('auth/status')).household.me.name,'Alex');
+  assert.equal((await other.request('auth/status')).household.me.name,'Sam');
+  await alex.act('privacy',{shared:false});
+  await alex.act('lock');
+  assert.deepEqual((await alex.request('auth/status')).household.people,[]);
 });

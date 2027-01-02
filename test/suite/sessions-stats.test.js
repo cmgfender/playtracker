@@ -645,6 +645,18 @@ describe('session listing filters', () => {
     assert.deepEqual((await list('q=hAdEs')).items.map((s) => s.game_id), [G.hades, G.hades]);
     assert.equal((await list('q=zelda')).total, 1);
     assert.equal((await list('q=nothing-matches')).total, 0);
+    assert.equal((await list(`q=${encodeURIComponent('!?')}`)).total, 0, 'marks alone are not every game');
+  });
+
+  test('title search finds a game without its marks, accents and spaces, as the library does', async () => {
+    const r = await h.post('/games', { title: 'Brütal Legend: Majora’s Nier' });
+    const s = await h.post('/sessions', { game_id: r.id, minutes: 15, ended_at: '2020-02-02T12:00:00Z' });
+    for (const q of ['majoras', 'brutal', 'BRÜTAL', 'legend majora', 'brutallegend', 'nier,']) {
+      assert.equal((await h.get(`/games?q=${encodeURIComponent(q)}`)).total, 1, `library: ${q}`);
+      assert.deepEqual((await list(`q=${encodeURIComponent(q)}`)).items.map((x) => x.game_id), [r.id], `sessions: ${q}`);
+    }
+    await h.call('DELETE', `/sessions/${s.id ?? s.session?.id}`);
+    await h.call('DELETE', `/games/${r.id}`);
   });
 
   test('title search treats _ and % literally', async () => {

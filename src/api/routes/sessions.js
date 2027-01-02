@@ -12,6 +12,7 @@ import { memo, dayKey, parseDay } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
 import { shelfGame } from '../../services/release-catalog.js';
+import { moveMemory } from '../../services/classics.js';
 import { splitSystem } from '../../services/franchises/parts.js';
 import { yearless } from '../../services/franchises/catalog.js';
 import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/release-evidence.js';
@@ -21,7 +22,7 @@ import { playedOn } from '../../services/playedon.js';
 import { checkTracked } from '../../services/playthroughs.js';
 import { familyOf } from '../../services/platforms.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes, toTime, fmtMinutes as fmtMins } from '../../util.js';
-import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, titleHas, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 export function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
@@ -168,7 +169,7 @@ export function register(r, app, ctx) {
         const dest=shelfGame(on.platform,yearless(name));
         const floor=dest?.release_on || (dest && String(dest.year));
         const first=db.prepare('SELECT MIN(started_at) t FROM sessions WHERE entry_id=? AND kind=?').get(id,'play').t;
-        const dates=[meta.memory?.year, e.first_played_at && dayOf(e.first_played_at),
+        const dates=[meta.memory?.year, meta.memory?.gift_year && meta.memory.gift_year+'-12-25', e.first_played_at && dayOf(e.first_played_at),
           e.last_played_at && dayOf(e.last_played_at), first && dayOf(first)].filter(Boolean);
         if (floor && dates.some(date=>compareDates(String(date),floor)<0))
           throw new HttpError(400,dest.title+' came out on '+on.label+' in '+dest.year+'. Check the play dates or choose the earlier system.');
@@ -178,7 +179,7 @@ export function register(r, app, ctx) {
         if (meta.memory) {
           if (dest && meta.memory.year===dest.year && !dest.release_on && e.first_played_at)
             throw new HttpError(400,'The release day on '+on.label+' is unknown. Clear the play year before changing systems, then add it back.');
-          meta.memory={platform:on.platform,year:meta.memory.year ?? null,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null};
+          meta.memory=moveMemory(meta.memory,{platform:on.platform,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null});
         }
       }
       const label = `Played on ${on.label}: ${gameTitle(e.game_id)}${meta.played_on && meta.played_on !== on.label ? ` (was ${meta.played_on})` : ''}`;
@@ -306,6 +307,10 @@ export function register(r, app, ctx) {
     const kind = q.kind || 'play';
     if (kind !== 'all') { where.push('s.kind = ?'); args.push(kind); }
     if (q.include_excluded !== 'true') where.push('s.entry_id NOT IN (SELECT id FROM entries WHERE excluded = 1)');
+    // Calendar needs the visible page itself. A separately paged hidden list can
+    // omit titles, and a hidden session must not consume a slot in this page.
+    const visibleOnly = q.visible_only === 'true';
+    if (visibleOnly) where.push('s.entry_id NOT IN (SELECT e.id FROM entries e JOIN games g ON g.id = e.game_id WHERE g.hidden = 1)');
     if (q.game_id) { where.push('s.entry_id IN (SELECT id FROM entries WHERE game_id = ?)'); args.push(toInt(q.game_id)); }
     if (q.platform) { where.push('s.entry_id IN (SELECT id FROM entries WHERE platform = ?)'); args.push(q.platform); }
     if (q.account_id) { where.push('s.entry_id IN (SELECT id FROM entries WHERE account_id = ?)'); args.push(toInt(q.account_id)); }
@@ -313,7 +318,10 @@ export function register(r, app, ctx) {
     if (q.sync_id) { where.push('s.sync_id = ?'); args.push(toInt(q.sync_id)); }
     if (q.from) { where.push('s.sort_time >= ?'); args.push(dayBound(q.from, false)); }
     if (q.to) { where.push('COALESCE(s.started_at, s.window_start, s.window_end) <= ?'); args.push(dayBound(q.to, true)); }
-    if (q.q) { where.push("s.entry_id IN (SELECT e2.id FROM entries e2 JOIN games g2 ON g2.id = e2.game_id WHERE g2.title LIKE ? ESCAPE '\\')"); args.push(likeText(q.q)); }
+    if (q.q) {
+      const named = titleHas(q.q, 'g2');
+      where.push(`s.entry_id IN (SELECT e2.id FROM entries e2 JOIN games g2 ON g2.id = e2.game_id WHERE ${named.sql})`); args.push(...named.args);
+    }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const limit = Math.min(1000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
@@ -329,10 +337,10 @@ export function register(r, app, ctx) {
         ? { ...sessionRow(s), version: version(s) } : sessionRow(s)));
     const last = items.at(-1);
     const sortTime = (x) => x.ended_at || x.window_end || x.created_at;
-    return { total: total.n, total_minutes: total.m, limit, offset, items, next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
+    return { total: total.n, total_minutes: total.m, limit, offset, items, ...(visibleOnly ? { visible_only: true } : {}), next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
   }, {
     summary: 'List sessions (newest first). Use `before` = previous `next` for fast deep paging.',
-    query: { versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
+    query: { visible_only: 'true omits hidden games before counting and paging, returning visible_only: true', versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
     returns: `{ total, total_minutes, limit, offset, next, items: [session] }. session: ${SESSION_DOC}; items holds the first 5 unlocks in unlock order.`,
   });
 

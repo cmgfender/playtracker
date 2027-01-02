@@ -43,7 +43,7 @@ const round1 = (x) => Math.round(x * 10) / 10;
 // ---------------------------------------------------------------- what you play on
 // the machines an account's games run on today: an Xbox account does not mean an Xbox 360 still stands there
 const FAMILY_IDS = { pc: [6], xbox: [49, 169], psn: [48, 167], nintendo: [130, 508] };
-const PC_STORES = new Set(['gog', 'epic', 'itch', 'battlenet', 'ubisoft', 'uplay', 'ea', 'origin', 'amazon', 'humble', 'gamevault', 'drop']);
+const PC_STORES = new Set(['pcgames', 'gog', 'epic', 'itch', 'battlenet', 'ubisoft', 'uplay', 'ea', 'origin', 'amazon', 'humble', 'gamevault', 'drop']);
 const NOW = new Set(['pc', 'xbox', 'psn', 'nintendo', 'switch', 'switch2', 'ps4', 'ps5', 'xone', 'xsx']);
 
 /** IGDB's platform ids of one copy's platform, [] when it names no machine, and whether it is one of today's. */

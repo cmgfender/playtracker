@@ -23,8 +23,10 @@ export function register(r, app, ctx) {
     const s = settings.public();
     return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()), display_defaults: settings.displayDefaults() };
   }, { summary: 'Get settings. display_defaults: what each setting of how things look starts as' });
+  // an address sent without its kind is a plain webhook's, whatever channel was saved before it
+  const withKind = (body) => (body?.webhook_url && !('webhook_kind' in body) && ['discord', 'fluxer'].includes(settings.all().webhook_kind) ? { ...body, webhook_kind: 'webhook' } : body);
   r.put('/api/v1/settings', (c) => {
-    const v = validateSettings(withoutShown(c.body, settings.all()) || {});
+    const v = validateSettings(withKind(withoutShown(c.body, settings.all())) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
@@ -59,7 +61,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
   r.post('/api/v1/notifications/test', async (c) => {
-    const v = validateSettings(Object.fromEntries(Object.entries(withoutShown(c.body, settings.all()) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    const v = validateSettings(Object.fromEntries(Object.entries(withKind(withoutShown(c.body, settings.all())) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const saved = settings.all();
     const s = { ...saved, ...v.values };
@@ -69,7 +71,7 @@ export function register(r, app, ctx) {
     if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
     try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
-  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise|discord|fluxer, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
@@ -77,7 +79,7 @@ export function register(r, app, ctx) {
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>; meta.assumed says how it was worked out: { minutes, low, high (the range they likely fall in), unlocked, total, sittings, unlock_days, typical, typical_minutes (null without an IGDB time), share, floor, capped, genre (the factor IGDB\'s genres gave, when not 1), own (the scale the library\'s own games gave, when not 1), before (an Xbox 360 game Xbox reports time for: the guess covers only its unlocks before this time, its years on the 360) }) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|home|calendar|calendar-releases|sheet-games|sheet-plays|mcp|mcp-write, created_at, last_used_at }]' });
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|home|helper|calendar|calendar-releases|sheet-games|sheet-plays|mcp|mcp-write, created_at, last_used_at }]' });
   r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : Object.hasOwn(SHEETS, c.body.scope ?? '') ? auth.createSheetLink(c.body.scope) : Object.hasOwn(MCP_SCOPES, c.body.scope ?? '') ? auth.createMcpToken(c.body.name, c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
     summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come. scope sheet-games, sheet-plays: a private link to your games, or your play by day, as CSV for a spreadsheet. scope mcp: a key for this server\'s MCP endpoint (`path`) and nothing else, read only; mcp-write: the same, and it can log play and set a status or rating', body: '{ name, scope?: full|read|calendar|calendar-releases|sheet-games|sheet-plays|mcp|mcp-write }', returns: '{ id, token, scope, path? (calendar and spreadsheet links, MCP keys), guide? (MCP keys: the page with setup steps) }',
   });
@@ -142,10 +144,14 @@ export function register(r, app, ctx) {
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
   }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code, changes?: boolean (Home Assistant: may it use the timer, log play and set a status or rating) }', returns: '{ ok, name, token_id, for: tv|homeassistant }' });
-  r.delete('/api/v1/tokens/:id', (c) => {
+  r.delete('/api/v1/tokens/:id', async (c) => {
     const id = routeId(c.params.id);
     // A replacement pairing may reuse the number as soon as this key is gone.
-    if (!endHomeKey(db, app.reporting, id)) db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
+    if (!endHomeKey(db, app.reporting, id)) {
+      const pc = db.prepare("SELECT 1 FROM api_tokens WHERE id = ? AND scope = 'helper'").get(id);
+      db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
+      if (pc) await sync.forgetPc?.(id);
+    }
     return { ok: true };
   }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
 }

@@ -8,7 +8,7 @@
 // achievement unlocks, "around March 2015" or "in 2015" for estimated history, "date unknown" for
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
-import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, modal, monogram } from '../app.js';
+import { esc, searchText, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, modal, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity, dayKey } from './shared.js';
 import { secretDoor } from './secret-trophies.js';
 import { BRAND } from '../brand.js';
@@ -311,9 +311,6 @@ export function nextUp(coming, n = 6) {
   return prize ? [...first.slice(0, n - 1), prize] : first;
 }
 
-/** For a search: no capitals, accents or curly quotes. */
-const plainly = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
-
 /** A trophy's own sheet: the trophy, when and how it was reached, and every step of its kind. */
 function openTrophy(m, id) {
   const won = m.reached.find((x) => x.id === id);
@@ -439,9 +436,9 @@ export async function milestonesPage(view, stale) {
   }
   const paint = () => {
     const rank = (x) => GRADE[x.grade]?.rank ?? 3;
-    const find = plainly(st.q);
+    const find = searchText(st.q);
     // (a search looks through everything, whatever is highlighted)
-    const fits = (x) => (!st.metal || x.grade === st.metal) && (find ? plainly(`${x.text} ${x.title || ''} ${x.detail || ''}`).includes(find) : st.every || x.notable);
+    const fits = (x) => (!st.metal || x.grade === st.metal) && (find ? searchText(`${x.text} ${x.title || ''} ${x.detail || ''}`).includes(find) : st.every || x.notable);
     const list = m.reached.filter((x) => (!st.cat || x.category === st.cat) && fits(x));
     // (the numbers beside the names are what pressing them shows)
     const count = (k) => m.reached.filter((x) => (!k || x.category === k) && fits(x)).length;
@@ -470,7 +467,7 @@ export async function milestonesPage(view, stale) {
     const n = paint();
     // (the count, once typing pauses: the list changes below, out of a screen reader's sight)
     clearTimeout(sayT);
-    sayT = setTimeout(() => { said.textContent = !plainly(st.q) ? '' : n ? `${plural(n, 'trophy', 'trophies')} found` : 'No trophies found'; }, 700);
+    sayT = setTimeout(() => { said.textContent = !searchText(st.q) ? '' : n ? `${plural(n, 'trophy', 'trophies')} found` : 'No trophies found'; }, 700);
   });
   view.addEventListener('click', (e) => {
     const one = e.target.closest('[data-trophy]');

@@ -10,7 +10,9 @@ import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
-import { memo, holdingMemo } from '../../services/stats.js';
+import { helperAccounts } from '../../services/galaxyhelper.js';
+import { memo } from '../../services/stats.js';
+import { holdingsReader } from '../../services/holdings.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -22,7 +24,7 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 // a game kept when its service is unlinked says the service's name, not its key
-const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io' };
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', pcgames: 'PC games', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', bungie: 'Bungie', itch: 'itch.io', gog: 'GOG', epic: 'Epic Games' };
 
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
@@ -43,23 +45,8 @@ export function register(r, app, ctx) {
   const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
   // Only data unlink would remove belongs in its confirmation. A session
   // note can change without affecting totals. A game note survives unlinking.
-  // Group in SQLite to avoid sending one JS object per session over the
-  // embedded bridge. Keep only the digest, until something it names changes.
-  const removal = a => holdingMemo(db, 'unlink:' + stamp([version(a), a.minutes, a.games]), () => {
-    let token = stamp([version(a), a.minutes, a.games]);
-    const read = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.playtime_min, e.excluded,
-      (SELECT COUNT(*) FROM achievements WHERE entry_id = e.id AND unlocked = 1) AS unlocked,
-      (SELECT json_group_array(json_array(s.id, s.kind, s.minutes, s.started_at, s.ended_at,
-        s.window_start, s.window_end, s.note)) FROM sessions s WHERE s.entry_id = e.id) AS history
-      FROM entries e WHERE e.account_id = ? AND e.id > ? ORDER BY e.id LIMIT 128`);
-    let cursor = Number.MIN_SAFE_INTEGER;
-    for (;;) {
-      const rows = read.all(a.id, cursor);
-      if (rows.length) token = stamp([token, rows]);
-      if (rows.length < 128) return token;
-      cursor = rows.at(-1).id;
-    }
-  });
+  const held = holdingsReader(db, stamp);
+  const removal = a => stamp([version(a), a.minutes, a.games, held(a.id)]);
   const read = a => ({ ...publicAccount(a, sync), version: version(a) });
   const accountRows = `SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
       (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a`;
@@ -143,6 +130,12 @@ export function register(r, app, ctx) {
   function checkTwice(platform, config, except) {
     app.checkMemberSource?.(platform, config);
     if (platform === 'steam') return;
+    // (every PC sends to the one account there is)
+    if (providers[platform].helper) {
+      const other = db.prepare('SELECT name FROM accounts WHERE platform = ? AND id IS NOT ?').get(platform, except ?? null);
+      if (other) throw new HttpError(409, `${providers[platform].label} is already connected as “${other.name}”. To add another PC, open that account.`);
+      return;
+    }
     const mine = new Set(signInKeys(platform, config));
     for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
       if (other.id !== except && signInKeys(platform, other.config).some((k) => mine.has(k)))
@@ -321,11 +314,12 @@ export function register(r, app, ctx) {
     returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
   });
 
-  r.delete('/api/v1/accounts/:id', (c) => {
+  r.delete('/api/v1/accounts/:id', async (c) => {
     const id = routeId(c.params.id);
     const account = parseAccount(db.prepare(accountRows + ' WHERE a.id = ?').get(id));
     if (!account) throw new HttpError(404, 'Account not found');
     guard(c, account, true);
+    const lastHelper = providers[account.platform]?.helper && !helperAccounts(db).some((x) => x.id !== id);
     let kept = 0;
     tx(db, () => {
       // the hours assumed for the account's copies go with them, first: left behind they went on
@@ -365,6 +359,7 @@ export function register(r, app, ctx) {
         db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
         if (!g.survives) kept++;
       }
+      if (lastHelper) db.prepare("DELETE FROM api_tokens WHERE scope = 'helper'").run();
       reserveAccountId(db,accountWatermark(db));
       unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
@@ -374,6 +369,7 @@ export function register(r, app, ctx) {
       pruneEmptyGames(db);
     });
     sync.forget(id);
+    if (lastHelper) await sync.forgetPc?.();
     // (another account's copy of a game may now be the one with no time)
     assumeInStep();
     return { ok: true, kept_games: kept };

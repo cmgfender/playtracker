@@ -13,7 +13,7 @@ import { homePane, bindHome, homeValue } from './homeassistant.js';
 import { correction, fixSheet, todayKey } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
-import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
+import { appFile, gameTrackFiles, gogSelection, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
@@ -43,6 +43,8 @@ function assumedInfo(a, ig) {
 
 // where notifications can go besides a plain webhook: what each needs, and where to find it
 const CHANNEL = {
+  discord: { name: 'Discord', url: ['Webhook URL', 'https://discord.com/api/webhooks/…', 'In Discord, open Edit channel › Integrations › Webhooks, choose New webhook, then Copy webhook URL. A forum works too. For one thread, add ?thread_id= and its ID to the end.'] },
+  fluxer: { name: 'Fluxer', url: ['Webhook URL', 'https://.../webhooks/...', 'In the channel’s settings in Fluxer, open Webhooks, choose Create webhook, then Copy webhook URL. Your own Fluxer server works too. For one thread, add ?thread_id= and its ID to the end.'] },
   ntfy: { name: 'ntfy', url: ['Topic address', 'https://ntfy.sh/your-topic', 'Subscribe to the same topic in the ntfy app. Anyone who knows its name can read it, so pick one that is hard to guess.'], token: ['Access token', 'Only if the topic needs one.'], optional: true },
   gotify: { name: 'Gotify', url: ['Server address', 'http://gotify.local:8080', ''], token: ['App token', 'In Gotify, open Apps and create an application.'] },
   telegram: { name: 'Telegram', token: ['Bot token', 'Message @BotFather in Telegram, send /newbot and copy the token.'], chat: ['Chat ID', '123456789', 'Send your new bot a message first. A bot such as @userinfobot tells you your ID.'] },
@@ -54,6 +56,10 @@ export function channelProblem(kind, { url = '', token = '', chat = '', saved = 
   const kept = url.includes('••') && url === saved;
   if (url.includes('••') && !kept) return { at: kind === 'webhook' ? '#nt-hook' : '#nt-url', text: 'Paste the whole address again. Its private part is hidden here.' };
   if (kind === 'webhook') return !url || /^https?:\/\/[^/]/.test(url) ? null : { at: '#nt-hook', text: 'Paste the whole webhook URL. It starts with https://' };
+  if (kind === 'discord') return kept || /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+\/?(?:\?[^#\s]*)?$/.test(url) ? null
+    : { at: '#nt-url', text: 'Paste the whole webhook URL from Discord. It starts with https://discord.com/api/webhooks/' };
+  if (kind === 'fluxer') return kept || /^https?:\/\/[^/?#\s@]+\/(?:[^?#\s]*\/)?webhooks\/\d{15,20}\/[\w-]{20,200}\/?(?:\?[^#\s]*)?$/.test(url) && !/^https?:\/\/(?:[\w-]+\.)*discord(?:app)?\.com\//i.test(url) ? null
+    : { at: '#nt-url', text: /discord(?:app)?\.com\//i.test(url) ? 'That is a Discord link. Choose Discord under Send to.' : 'Paste the whole webhook URL from Fluxer. It has /webhooks/ in it, then a number and a long code.' };
   if (kind === 'ntfy' && !kept && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
   if (kind === 'gotify' && !/^https?:\/\/[^/]/.test(url)) return { at: '#nt-url', text: 'Type the address you open Gotify at, starting with http:// or https://' };
   if (kind === 'apprise') return !kept && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(url) ? { at: '#nt-url', text: 'Type the address with /notify/ and your key, such as http://apprise.local:8000/notify/my-key' }
@@ -66,12 +72,12 @@ export function channelProblem(kind, { url = '', token = '', chat = '', saved = 
 function channelForm(kind, s) {
   const c = CHANNEL[kind];
   const hidden = s.webhook_kind === kind && s.webhook_url?.includes('••') ? 'Saved, with its private part hidden. To change it, paste a whole address. ' : '';
-  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">${hidden}A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://hooks.slack.com/services/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">${hidden}A private address that posts to one channel. Slack and Home Assistant can make one. For Discord or Fluxer, choose it under Send to.</div></div>`;
   const saved = s.webhook_kind === kind;
   const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `<form class="stack" autocomplete="off">
     ${c.url ? field('nt-url', [c.url[0], c.url[1], hidden + c.url[2]], saved ? s.webhook_url : '') : ''}
-    <div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>
+    ${c.token ? `<div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>` : ''}
     ${c.chat ? field('nt-chat', c.chat, saved ? s.webhook_chat : '') : ''}
     <div class="row wrap"><button class="btn primary" id="nt-save">${icon('check')}Save &amp; send a test</button>${saved && s.webhook_ready ? '<button type="button" class="btn ghost danger" id="nt-off">Turn off</button>' : ''}</div>
   </form>`;
@@ -332,7 +338,7 @@ export const SETTINGS_INDEX = [
     ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share romm ryot tracker webhook automatic'],
   ]],
   ['Alerts & access', [
-    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
+    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord fluxer slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
     ['tokens', 'TV, calendar & API tokens', 'key', '#eab308', 'spreadsheet link google sheets excel csv calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke mcp model context protocol ai assistant claude chatgpt codex cursor vs code'],
   ]],
@@ -733,6 +739,21 @@ export async function settings(view, stale) {
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
+          <details id="import-gog" class="imp-guide">
+            <summary>Import GOG games <span class="muted">· Heroic, Lutris or Galaxy</span></summary>
+            <p>Bring in playtime and dates for GOG games only. Preview the changes first. Choose a newer file later to update your hours.</p>
+            <div class="imp-upload" style="text-align:left;overflow-wrap:anywhere">
+              <b>Heroic · Linux and Steam Deck</b>
+              <div class="small muted">Close Heroic. Choose <code>~/.config/heroic</code> or, for Flatpak, <code>~/.var/app/com.heroicgameslauncher.hgl/config/heroic</code>. Press Ctrl+H to show hidden folders. Only played GOG titles and their times are sent.</div>
+              ${window.vestigoApp ? '' : `<label class="btn">${icon('library')}Choose Heroic folder<input id="imp-gog-folder" type="file" class="vh" webkitdirectory></label>`}
+              <b>Lutris · Linux and Steam Deck</b>
+              <div class="small muted">Close Lutris. Choose <code>~/.local/share/lutris/pga.db</code> or, for Flatpak, <code>~/.var/app/net.lutris.Lutris/data/lutris/pga.db</code>.</div>
+              <b>GOG Galaxy · Windows</b>
+              <div class="small muted">Exit Galaxy. Choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> or the export script’s <code>gameDB.csv</code>.</div>
+              <div class="small muted">${onDevice ? 'Your app previews database files on this device.' : 'Your server receives the entire database for preview. Galaxy files can include sign-in keys. Only use a server you trust, or choose the CSV instead.'} You can also select Heroic’s <code>timestamp.json</code> and <code>gog_library.json</code> together.</div>
+              <label class="btn">${icon('upload')}Choose GOG files<input type="file" id="imp-gog-file" class="vh" multiple accept=".db,.db-wal,.json,.csv"></label>
+            </div>
+          </details>
           <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
             <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
             <textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" rows="4" placeholder="title,platform,playtime_hours&#10;Hades,Switch,42"></textarea>
@@ -753,7 +774,7 @@ Celeste,PC,1:30</pre>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
             <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
-            <p><b>GOG Galaxy</b> · Exit GOG Galaxy, then choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> (paste that into File Explorer, because Windows hides the folder). Hours and last play come in, also for Epic and other stores you connected to Galaxy. The file goes only to your ${BRAND.name} server, which reads play times and names from it and doesn’t keep it. If several people use Galaxy there, only the one who played most is included. The <code>gameDB.csv</code> of the GOG Galaxy Export Script works too.</p>
+            <p><b>GOG Galaxy</b> · ${onDevice ? 'Exit' : 'To have GOG and Epic follow along by themselves, connect them under <a class="link" href="/accounts" data-link>Accounts</a>. For one import: exit'} GOG Galaxy, then choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> (paste that into File Explorer, because Windows hides the folder). Hours and last play come in, also for Epic and other stores you connected to Galaxy. The file goes only to your ${BRAND.name} server, which reads play times and names from it and doesn’t keep it. If several people use Galaxy there, only the one who played most is included. The <code>gameDB.csv</code> of the GOG Galaxy Export Script works too.</p>
             <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. Every session the console logged comes in at its real time. If several people play, only the one who played most comes in.</p>
@@ -864,8 +885,8 @@ Celeste,PC,1:30</pre>
           ${sw('steam_reviews', 'Steam reviews', `The share of Steam’s players who recommend each game, and what they call it (cozy, dark), for your Steam games${ig.credentials ? ' and others IGDB finds on Steam' : ''}. Only Steam app ids are sent to Valve, without your key or account.`)}
         </div>` : ''}
         <div class="card set-pane cells" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
-          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or other'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Fluxer, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Fluxer, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
+          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[...Object.entries(CHANNEL).map(([k, c]) => [k, c.name]), ['webhook', 'Slack or another webhook']].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
           ${s.webhook_ready ? '' : '<p class="small muted" id="nt-none">Nothing is sent until this is filled in. The choices below apply from then on.</p>'}
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
@@ -884,7 +905,7 @@ Celeste,PC,1:30</pre>
           <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
           <div class="setting"><div><div class="t">AI assistant (MCP)</div><div class="d">Ask Claude, Codex, Cursor or another app that speaks MCP about your games</div></div><button class="btn sm" id="mcp-new">MCP key</button></div>
           <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'home' ? ' · Home Assistant, nothing else' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : t.scope === 'mcp' ? ' · MCP, read only' : t.scope === 'mcp-write' ? ' · MCP, can log play and set status and rating' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'home' ? ' · Home Assistant, nothing else' : t.scope === 'helper' ? ' · Vestigo PC Game Tool, sends play time and nothing else' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : t.scope === 'mcp' ? ' · MCP, read only' : t.scope === 'mcp-write' ? ' · MCP, can log play and set status and rating' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -1055,6 +1076,7 @@ Celeste,PC,1:30</pre>
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
   const folderInput = $('#imp-folder');
+  const gogFile = $('#imp-gog-file'), gogFolder = $('#imp-gog-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');
   const signedIn = sessionGuard();
@@ -1068,7 +1090,7 @@ Celeste,PC,1:30</pre>
   // moved elsewhere while a request ran, leave their focus alone.
   const revealImport = () => {
     const el = document.activeElement;
-    if (el && el !== document.body && ![out, fileInput, folderInput, previewButton, pasted].includes(el)) return;
+    if (el && el !== document.body && ![out, fileInput, folderInput, gogFile, gogFolder, previewButton, pasted].includes(el)) return;
     out.focus({preventScroll:true});
     out.scrollIntoView({block:'start'});
   };
@@ -1105,7 +1127,7 @@ Celeste,PC,1:30</pre>
       <div class="small">${counted}${added > 0 ? ` ${exactPlaytime(added)} of new play stays excluded from totals.` : ''}</div>`;
   };
   const query = (dry, previewId) => dry ? '?dry_run=true' : previewId ? '?if_preview=' + encodeURIComponent(previewId) : '';
-  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false }) => {
+  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false, returnTo = fileInput, chooseProfile, changeProfile }) => {
     const id = selection;
     const valid = (r, preview) => [count, detail].every(key => Number.isSafeInteger(r?.[key]) && r[key] >= 0)
       && (preview ? r.dry_run === true : r.dry_run === undefined || r.dry_run === false);
@@ -1113,6 +1135,7 @@ Celeste,PC,1:30</pre>
     try {
       const p = await send(true);
       if (!current(id)) return;
+      if (chooseProfile && p?.dry_run === true && p.profiles?.length) return chooseProfile(p.profiles);
       if (!valid(p, true)) {
         out.innerHTML = importError('Couldn’t verify the preview. Check your connection and preview again.');
         return;
@@ -1124,19 +1147,25 @@ Celeste,PC,1:30</pre>
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
         ${p.protected_hours?.length ? `<p>Your corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
-        <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
+        <div class="row wrap" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button>${changeProfile ? '<button class="btn sm" id="imp-person">Change person</button>' : ''}<button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
+      if (changeProfile) $('#imp-person').addEventListener('click', () => {
+        if (!current(id) || importing) return;
+        selection++;
+        changeProfile();
+        revealImport();
+      });
       $('#imp-cancel').addEventListener('click', () => {
         if (!current(id)) return;
         selection++;
         out.innerHTML = '';
-        const back = fromPaste && $('#imp-paste').open ? pasted : fileInput;
+        const back = fromPaste && $('#imp-paste').open ? pasted : returnTo;
         back.focus();
       });
       $('#imp-apply').addEventListener('click', async () => {
         if (!current(id) || importing) return;
         const write = ++selection;
         importing = true;
-        const controls = [fileInput, folderInput, pasted, previewButton].filter(Boolean);
+        const controls = [fileInput, folderInput, gogFile, gogFolder, pasted, previewButton].filter(Boolean);
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
@@ -1166,7 +1195,7 @@ Celeste,PC,1:30</pre>
             $('#imp-recheck').addEventListener('click', () => {
               if (!current(write) || importing) return;
               selection++;
-              previewThenApply({label, send, summary, count, detail, fromPaste});
+              previewThenApply({label, send, summary, count, detail, fromPaste, returnTo, chooseProfile, changeProfile});
             });
           } else if (e.status >= 400 && e.status < 500) out.innerHTML = importError(e.message);
           else out.innerHTML = importError('Couldn’t confirm the import. Check your library before previewing this file again.') +
@@ -1230,6 +1259,49 @@ Celeste,PC,1:30</pre>
     reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ''));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
+  });
+  for (const input of [gogFile, gogFolder]) input?.addEventListener('change', async () => {
+    if (importing || !input.files?.length) return;
+    const picked = [...input.files];
+    input.value = '';
+    const id = ++selection;
+    out.innerHTML = '<span class="pulse muted">Reading GOG playtime…</span>';
+    try {
+      const files = await gogSelection(picked, input === gogFolder, base64);
+      if (!current(id)) return;
+      const chooseProfile = profiles => {
+        const choice = selection;
+        out.innerHTML = `<div class="card"><b>Which Galaxy games are yours?</b>
+          <p>${profiles.length === 1 ? 'This profile differs from your last import.' : 'More than one person used Galaxy on this computer.'} Choose a profile to preview the titles before importing.</p>
+          <div class="row wrap">${profiles.map((x,i) => `<button type="button" class="btn" style="white-space:normal" id="imp-profile-${i}">Profile ${i+1} · ${esc(plural(x.games, 'game'))} · ${esc(exactPlaytime(x.minutes))}${x.previous ? ' · Last imported' : ''}</button>`).join('')}
+          <button class="btn ghost" id="imp-cancel">Cancel</button></div></div>`;
+        profiles.forEach((x,i) => $('#imp-profile-'+i).addEventListener('click', () => {
+          if (!current(choice) || importing) return;
+          selection++;
+          return previewGog(x.key, profiles);
+        }));
+        $('#imp-cancel').addEventListener('click', () => {
+          if (!current(choice)) return;
+          selection++;
+          out.innerHTML = '';
+          input.focus();
+        });
+      };
+      const previewGog = (profile, profiles) => {
+        const body = JSON.stringify({store:'gog', files, profile});
+        return previewThenApply({
+          label:'GOG games', summary:fileSummary, returnTo:input, chooseProfile,
+          changeProfile: profiles?.length > 1 ? () => chooseProfile(profiles) : null,
+          send:async (dry, ticket) => {
+            const result = await api('/import/apps' + query(dry, ticket), {method:'POST', body, headers:{'Content-Type':'application/json'}});
+            if (result?.store !== 'gog' || (dry && !result.preview_id && !Array.isArray(result.profiles)))
+              throw new Error('Couldn’t verify a GOG-only import. Update Vestigo and preview again.');
+            return result;
+          },
+        });
+      };
+      return previewGog();
+    } catch (e) { if (current(id)) showProblem(e.message); }
   });
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
@@ -1490,7 +1562,7 @@ Celeste,PC,1:30</pre>
     const kind = $('#nt-kind').value;
     const b = $('#nt-save');
     const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
-    if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
+    if ($('#nt-token')?.value.trim()) body.webhook_token = $('#nt-token').value.trim();
     if (wrongIn(channelProblem(kind, { url: body.webhook_url, saved: channel.webhook_kind === kind ? channel.webhook_url : '', chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
     b.disabled = true;
     try {

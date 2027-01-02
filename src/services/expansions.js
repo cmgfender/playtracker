@@ -77,8 +77,10 @@ export function gameExpansions(db, gameId) {
       if (!m) continue;
       s.label = [...m].sort((x, y) => y[1] - x[1] || (x[0] === BASE) - (y[0] === BASE))[0][0];
       for (const key of m.keys()) {
-        if (!spans.has(key)) spans.set(key, { from: s.a, minutes: 0, count: 0, kinds: new Set() });
-        spans.get(key).to = s.b;
+        if (!spans.has(key)) spans.set(key, { from: s.a, to: s.b, minutes: 0, count: 0, kinds: new Set() });
+        // (a sitting inside a longer one starts later and ends sooner: it never makes the stretch shorter)
+        const span = spans.get(key);
+        span.to = Math.max(span.to, s.b);
       }
       if (!candidates.length || candidates.at(-1).b < s.b) candidates.push(s);
     }

@@ -30,6 +30,7 @@ describe('Achievements: when and how many points', { skip: skipReason || false }
   for (const width of [375, 390, 820, 1440]) test(`dates stay whole at ${width} px`, async () => {
     const { page, close } = await visit('/achievements', { width });
     try {
+      await page.evaluate(() => document.querySelectorAll('[data-ao-more]').forEach((b) => b.click())); // every row, not the first five
       const rows = await page.locator('.ach-sub > span:last-child').evaluateAll((l) => l.map((e) => {
         const node = e.firstChild; const text = node.data; const out = []; let y = null; let line = '';
         for (let i = 0; i < text.length; i++) {

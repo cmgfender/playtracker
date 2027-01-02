@@ -69,7 +69,7 @@ function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
   };
 }
 
-/** The summary as chat text (Discord / Slack / the generic webhook's `text`). */
+/** The summary as chat text (Discord / Fluxer / Slack / the generic webhook's `text`). */
 export function summaryText(s) {
   const d = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const head = `${BRAND.name} · your week (${d(s.week.from)} – ${d(s.week.to)})`;

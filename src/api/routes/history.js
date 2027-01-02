@@ -23,6 +23,7 @@ import { originalOf, originalBefore } from '../../services/originals.js';
 import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
+import { coversFrom } from '../../services/chatcards.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
@@ -52,7 +53,7 @@ export function register(r, app, ctx) {
     if (!url) throw new HttpError(400, 'Choose where to send notifications first');
     const s = weeklySummary(db, { weeksAgo: 1, weekStartsOn: settings.get('week_starts_on') });
     const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
-    try { await sendSummary(url, f.summary, f.text); } catch (err) { throw new HttpError(502, err.message); }
+    try { await sendSummary(url, f.summary, f.text, coversFrom(db)); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
   }, { summary: "Send last week's summary to the webhook now (a test; the scheduled one still goes out)" });
 
@@ -491,7 +492,7 @@ export function register(r, app, ctx) {
       if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
       // coarse: answered as a period ("mostly 2018"), spread evenly over it - from the release
       // on, when the period began before the game came out
-      const from = b.coarse === true ? periodStart(db, e, h, start, end) : start;
+      const from = b.coarse === true ? periodStart(db, e, h, start, end, floor) : start;
       checkStart(from);
       checkStart(end);
       h.manual = from || end ? { start: from || undefined, end: end || undefined, ...(b.coarse === true ? { coarse: true } : {}) } : null;
@@ -645,7 +646,7 @@ export function register(r, app, ctx) {
             entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
             minutes: r.baseline_min, uncertain_minutes: Math.round(r.unc), confidence: h.inference?.confidence || null, window: h.inference?.window || null,
             undated: h.inference?.undated || 0, reasons: h.inference?.reasons || [],
-            evidence: { first_played_at: h.first_played_at || null, last_played_at: h.last_played_at || null, date_added: h.date_added || null, release_at: h.release_at || null, tracking_start: h.tracking_start || null },
+            evidence: { first_played_at: h.first_played_at || null, last_played_at: h.last_played_at || null, date_added: h.date_added || null, release_at: h.release_at || null, tracking_start: ctx.history_until, copy_launch: ctx.copy_launch },
             // every date it can be told from, oldest first, and the unlocks by month
             marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month }, enrich_pending: ctx.enrich_pending,
           };

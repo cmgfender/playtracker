@@ -9,7 +9,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 
 import { finishedIn, undatedFinished } from './statusdates.js';
 import { gameTotals } from './play-months.js';
-import { HttpError } from '../util.js';
+import { HttpError, scanRows } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -155,7 +155,9 @@ export function letGo(db, ...prefixes) {
 
 const MB = 1048576;
 // The pages worked out from all there is: each needs most of a very small server's memory for itself.
-const LARGE = /^\/api\/v1\/(showcase|legends|franchises|suggest|glance|homeassistant\/state|stats\/(milestones|findings|records|timeline|trophy-case))$/;
+// A game page calculates its place among all games. A year report also
+// visits the whole library, even though each URL names just one item.
+const LARGE = /^\/api\/v1\/(games\/[0-9]+|showcase|legends|franchises|suggest|glance|homeassistant\/state|stats\/(year\/[0-9]+|milestones|findings|records|timeline|trophy-case))$/;
 /**
  * On a server with too little memory for all its pages at once, before one is worked out: when what those before
  * it kept in memory would not leave it enough, all of that goes. Each of them fits, and together they do not. The
@@ -171,7 +173,9 @@ export function roomFor(db, pathname) {
   const size = c.size.get().n;
   const { limit, free } = memory();
   if (limit >= 31 * MB + 0.48 * size) return;
-  const need = (6 * MB + 0.3 * size) / (LARGE.test(pathname) ? 1 : 4);
+  // Browsing after a sync keeps more answers together than isolated requests.
+  // Leave headroom for the next query and its response even on ordinary pages.
+  const need = (6 * MB + 0.3 * size) / (LARGE.test(pathname) ? 1 : 2);
   if (free >= need || memory(true).free >= need) return;
   c.map = new Map(); c.parts = {};
   makeRoom();
@@ -207,8 +211,6 @@ export const storyMemo = (db, key, fn) => keptWhile(db, 'stories', key, fn);
 export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
 /** The same for sessions' own columns and which copies count, on what platform: nothing of the games they are of. */
 export const countedSessionMemo = (db, key, fn) => keptWhile(db, 'countedSessions', key, fn);
-/** The same for copies, every column of their sessions and their unlocks: what removing them would remove. */
-export const holdingMemo = (db, key, fn) => keptWhile(db, 'holdings', key, fn);
 /** The same for games' titles and their tags. */
 export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
 /** The same for games' titles and which copies there are of each: play and unlocks leave it. */
@@ -275,14 +277,52 @@ export function sittingParts(db, key, read) {
  * as these stand. The two come one after the other, so a group with days in both has a row of each: only for
  * a query whose groups are of one month at most, or a caller that adds the rows up.
  */
-export function playRange(db, alias, opts, sql) {
-  const ask = (o) => { const f = filter(alias, o); return [sql(f.sql), f.args]; };
+export function* playRange(db, alias, opts, sql) {
   const past = SMALL || opts.gameId || opts.accountId ? null : partOf(db, 'past');
   const since = past && cacheOf(db).state.get().since;
-  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) { const [q, args] = ask(opts); return playRows(db, q, ...args); }
-  const [q, args] = ask({ ...opts, toDay: dayKey(parseDay(since) - DAY) });
-  const [late, lateArgs] = ask({ ...opts, fromDay: since });
-  return [...keptWhile(db, 'past', `rows:${q}:${JSON.stringify(args)}`, () => db.prepare(q).all(...args)), ...playRows(db, late, ...lateArgs)];
+  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) {
+    yield* rangeRows(db, partOf(db, 'play'), sql, filter(alias, opts));
+    return;
+  }
+  yield* rangeRows(db, past, sql, filter(alias, { ...opts, toDay: dayKey(parseDay(since) - DAY) }));
+  yield* rangeRows(db, partOf(db, 'play'), sql, filter(alias, { ...opts, fromDay: since }));
+}
+
+// The older half can contain years of game-by-month rows. Stream both halves and only
+// publish a complete, small answer. Breaking out of a report closes SQLite's iterator.
+function* rangeRows(db, cache, sql, from) {
+  const query = sql(from.sql);
+  const key = `range:${query}:${JSON.stringify(from.args)}`;
+  if (OTHER_TABLES.test(query)) cache = null;
+  const hit = cache?.get(key);
+  if (hit) { yield* hit; return; }
+  let keep = cache ? [] : null;
+  for (const row of scanRows(db, query, ...from.args)) {
+    if (keep && keep.length + 1 >= RANGE_LIMIT) keep = null;
+    if (keep) keep.push(FREEZE ? deepFreeze(row) : row);
+    yield row;
+  }
+  if (keep) keepRange(cache, key, keep);
+}
+
+// A library-wide aggregate can have a few thousand games. Re-reading it for
+// every page uses more memory than keeping it. Share a row budget across date
+// ranges in each generation so changing filters cannot fill all 300 slots
+// with thousands of rows apiece.
+const RANGE_LIMIT = SMALL ? 501 : 5000;
+const RANGE_BUDGET = SMALL ? 2000 : 20000;
+function keepRange(cache, key, rows) {
+  let count = rows.length;
+  for (const [name, value] of cache) if (typeof name === 'string' && name.startsWith('range:')) count += value.length;
+  if (count > RANGE_BUDGET) {
+    for (const [name, value] of cache) {
+      if (typeof name !== 'string' || !name.startsWith('range:')) continue;
+      cache.delete(name);
+      count -= value.length;
+      if (count <= RANGE_BUDGET) break;
+    }
+  }
+  remember(cache, key, FREEZE ? Object.freeze(rows) : rows);
 }
 
 const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
@@ -307,7 +347,7 @@ function keptWhile(db, part, key, fn) {
 }
 const PARTS = { play: (r) => r.play, past: (r) => r.past, days: (r) => r.days, pastdays: (r) => r.pastdays, counted: (r) => r.counted, pastcounted: (r) => r.pastcounted, earlyCounted: (r) => `${r.pastcounted}|${r.counting}`, countedSittings: (r) => `${r.counted}|${r.counting}`, countedSessions: (r) => `${r.sittings}|${r.counting}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
   stories: (r) => `${r.unlocks}|${r.lists}|${r.copies}|${r.titles}|${r.shelf}`,
-  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, copyTitles: (r) => `${r.titles}|${r.copies}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`, holdings: (r) => `${r.sittings}|${r.unlocks}|${r.owned}`,
+  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, copyTitles: (r) => `${r.titles}|${r.copies}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
   unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
   library: (r) => `${PARTS.unmarked(r)}|${r.marks}`, game: (r) => PARTS.library(r) };
 function partOf(db, part) {

@@ -15,6 +15,7 @@ import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
 import { destination, sendWebhook } from './webhook.js';
+import { coversFrom } from './chatcards.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
@@ -225,8 +226,14 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     return !known.length || oneName(game.title) || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
-  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
+  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntries, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
 
+  // copies whose total was read and found the same: their last_synced_at is written together, after the last one
+  const checked = new Set();
+  const saveChecked = () => {
+    if (checked.size) unmemoized(db, checkedEntries.run(now, JSON.stringify([...checked])));
+    checked.clear();
+  };
 
   for (let it of items) {
     if (!it || it.extId == null) continue;
@@ -251,6 +258,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // A cached total is already adjusted and may predate an edit made
     // during the provider request. Use the current row below in that case.
     let entry = getEntry.get(account.id, extId);
+    // (the same title listed twice in one reply: its second turn reads what the first one wrote)
+    if (entry && checked.has(entry.id)) { saveChecked(); entry = getEntry.get(account.id, extId); }
     const reported = it.cachedPlaytime || (entry && it.incompletePlaytime) ? undefined : it.playtimeMin;
     const reading = minutesValue(reported);
     const readable = Number.isFinite(reading);
@@ -263,7 +272,18 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (groups) meta.trophy_groups = groups;
     const listed = listedDays(it);
     if (listed) meta.recent_days = listed;
+    // The daily report can arrive before the lifetime total. Keep the last
+    // credited comparison point, even through a partial or empty reply.
+    // Descriptive metadata can still change while those minutes are pending.
+    const nintendo = account.platform === 'nintendo';
+    const previousDays = nintendo && entry ? safeJson(entry.meta,{}) : null;
+    if (nintendo && (!entry || previousDays?.initial_partial) &&
+        (!readable || it.incompletePlaytime)) meta.initial_partial = true;
     const metaJson = JSON.stringify(meta);
+    const through = previousDays && (previousDays.recent_credit_through || entry.last_played_at || entry.last_synced_at);
+    const creditedDays = previousDays && (previousDays.recent_days || (listed && through
+      ? Object.fromEntries(Object.entries(listed).filter(([day]) => localDay(day) <= through))
+      : null));
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     if (playtime == null) playtime = entry?.playtime_min || 0;
 
@@ -454,6 +474,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     function refreshMetadata() {
       const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null];
+      // (the row was just read: most titles of most syncs have nothing to write, and need not ask the database)
+      if (fields[0] === entry.title && (!fields[1] || fields[1] === entry.icon_url) && (!fields[2] || fields[2] === entry.cover_url)
+        && (!lastPlayedAt || lastPlayedAt === entry.last_played_at) && (!fields[4] || entry.first_played_at != null) && entry.missing_since == null) return;
       touchEntry.run(...fields, entry.id, ...fields);
     }
     if (delta === 0 || (delta > 0 && delta < minSession)) {
@@ -461,10 +484,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // pending so it accumulates into the next real session.
       refreshMetadata();
       if (delta === 0) {
-        keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
+        let kept = metaJson;
+        if (previousDays) {
+          if (creditedDays) meta.recent_days = creditedDays;
+          else if (through && (previousDays.recent_credit_through || !entry.last_played_at || lastPlayedAt > through)) meta.recent_credit_through = through;
+          if (previousDays.played_days != null) meta.played_days = previousDays.played_days;
+          kept = JSON.stringify(meta);
+        }
+        if (kept !== entry.meta || (it.playCount != null && it.playCount !== entry.play_count)) keepEntry.run(it.playCount ?? null, kept, entry.id, it.playCount ?? null, kept);
         // An unknown reading tells us nothing about the time of the next
         // credit. Keep the window open from the last successful check.
-        if (readable || it.cachedPlaytime) unmemoized(db, checkedEntry.run(now, entry.id));
+        if (readable || it.cachedPlaytime) checked.add(entry.id);
         if (eh?.crumb) setHist(entry.id, { crumb: null });
       } else if (eh) {
         // The crumb was played before the read that first showed it. A read that finds it
@@ -472,7 +502,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         // at the read before the crumb (a one-minute launch, then a month of hourly reads, made
         // the next evening's sitting "days without a sync": asked about, a minute put on a day
         // in between).
-        if (eh.crumb === delta) unmemoized(db, checkedEntry.run(now, entry.id));
+        if (eh.crumb === delta) checked.add(entry.id);
         else setHist(entry.id, { crumb: delta });
       }
       continue;
@@ -537,7 +567,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (delta <= 0 || delta < minSession) continue;
     }
 
-    const prevMeta = safeJson(entry.meta, {});
+    const prevMeta = previousDays || safeJson(entry.meta, {});
     updEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, metaJson, entry.id);
     insSnap.run(entry.id, syncId, now, sourceTotal);
     if (it.backfill) {
@@ -549,10 +579,30 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       continue;
     }
 
+    if (previousDays?.initial_partial) {
+      // The second console's first complete total includes old play. Only
+      // daily growth since first seeing this game can establish new minutes.
+      const since = entry.first_seen_at;
+      let fresh = 0;
+      for (const [day, minutes] of Object.entries(listed || {})) {
+        const start = localDay(day);
+        if (start > now || (start < since && !(start === startOfDay(since) && lastPlayedAt > since))) continue;
+        fresh += Math.max(0, minutes - (creditedDays?.[day] || 0));
+      }
+      fresh = Math.min(delta, fresh);
+      if (delta > fresh) history(entry, delta - fresh, it, {
+        tracking_start: since, recent_min: undefined,
+        last_played_at: lastPlayedAt && lastPlayedAt <= since ? lastPlayedAt : undefined,
+      });
+      delta = fresh;
+      if (!delta) continue;
+    }
+
     stats.games_changed++;
-    let [ws, we] = model.window(entry.last_synced_at || prevSync || entry.first_seen_at, now);
+    // (sinceLook: one of several reporters looked last then, so its gain can be older than the latest report)
+    let [ws, we] = model.window(Math.min(it.sinceLook ?? Infinity, entry.last_synced_at || prevSync || entry.first_seen_at), now);
     // days the platform lists that were over before this window: the play goes on them
-    for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: prevMeta.recent_days, long: env.typical.long }) : []) {
+    for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: creditedDays || prevMeta.recent_days, long: env.typical.long }) : []) {
       current.ext = extId;
       play(entry, it.title || entry.title, { ...x, note: x.started ? null : 'The day Nintendo says it was played' });
       delta -= x.minutes;
@@ -609,6 +659,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       stats.late_minutes += excess;
     }
   }
+  saveChecked();
 
   finishRun(env);
   return env.stats;
@@ -720,7 +771,7 @@ function steamLaunches(db) {
 }
 
 /** Accounts that read play from where it happened: a tracker leaves a game one of them has to it. */
-const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch'];
+const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch', 'gog', 'epic'];
 
 /** Trackers that leave every game of those accounts to them (`elsewhere` below, asked with no list of its own). */
 const LEAVE_TO_SOURCE = ['homeassistant', 'activitywatch', 'gamescrobbler', 'questarr', 'rescuetime'];
@@ -1248,6 +1299,13 @@ export class SyncService {
     // note: API reports may cover only part of a library, so they never mark titles as removed
     this.running.set(accountId, p);
     return p;
+  }
+
+  /** A reporter looked again and nothing had changed: the next play began after this look. No line in the history. */
+  noNews(accountId, now = Date.now()) {
+    if (this.running.has(accountId)) return;
+    unmemoized(this.db, this.db.prepare('UPDATE entries SET last_synced_at = ? WHERE account_id = ?').run(now, accountId));
+    unmemoized(this.db, this.db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(now, accountId));
   }
 
   // ---------- enrichment (background): date history with achievement times, release dates ----------
@@ -1798,6 +1856,25 @@ export class SyncService {
     return result;
   }
 
+  /**
+   * What an account says is being played, with what the helper on a PC saw: its games are added, and one it
+   * saw end is left out while the account still calls it running. A console's play is never touched.
+   */
+  withPc(account, polled, now = Date.now()) {
+    const pc = this.pcNow?.(account, now);
+    if (!pc) return polled;
+    const on = new Set(pc.on.map((p) => String(p.extId))); const over = new Set(pc.ended);
+    return [...polled.filter((p) => on.has(String(p.extId)) || !over.has(String(p.extId)) || (account.platform === 'xbox' && !PC_DEVICE.test(p.device || ''))),
+      ...pc.on.filter((p) => !polled.some((x) => String(x.extId) === String(p.extId)))];
+  }
+
+  /** A PC's helper saw one of this account's games start, run or end. */
+  seenOnPc(account, now = Date.now()) {
+    const intervalSec = providers[account.platform].profile.presence.interval_sec;
+    const last = this.presenceState.get(account.id)?.playing;
+    return this.applyPresence(account, this.withPc(account, last && now - last.at < intervalSec * 3000 ? last.list : [], now), { intervalSec, now });
+  }
+
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
   applyPresence(account, playing, { intervalSec = 120, now = Date.now() } = {}) {
     const db = this.db;
@@ -2037,7 +2114,8 @@ export class SyncService {
       if (res.seen?.length) st.seen = { at: now, online: res.online || null, titles: res.seen.slice(0, 10) };
       if (res.shape) st.shape = { at: now, ...res.shape };
       else if (res.online) st.online = res.online;
-      this.applyPresence(account, res.playing || [], { intervalSec: provider.profile.presence.interval_sec, now });
+      st.playing = { at: now, list: res.playing || [] };
+      this.applyPresence(account, this.withPc(account, res.playing || [], now), { intervalSec: provider.profile.presence.interval_sec, now });
       if (res.seen?.length) {
         const echoes = new Set(this.db.prepare('SELECT ext_id FROM presence WHERE account_id = ? AND ended_at IS NULL AND session_id = 0').all(account.id).map((r) => r.ext_id));
         for (const r of st.seen.titles) if (echoes.has(r.id) && PC_DEVICE.test(r.device || '')) r.skipped = 'steam echo';
@@ -2128,7 +2206,7 @@ export class SyncService {
     // (a hidden game counts in the message's totals and is never named in it)
     const hidden = this.db.prepare('SELECT 1 FROM games WHERE id = ? AND hidden = 1');
     const told = result?.new_sessions ? { ...result, new_sessions: result.new_sessions.filter((x) => !hidden.get(x.game_id)) } : result;
-    sendWebhook(to, { account, result: told, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
+    sendWebhook(to, { account, result: told, error }, coversFrom(this.db)).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
   }
 
   /** Newly finished tracked games teach the player's style; re-date history if it moved. */
@@ -2496,13 +2574,15 @@ export function takeRetold(db, account, since, { settings = null } = {}) {
     FROM entries mine JOIN entries t ON t.game_id = mine.game_id AND t.id != mine.id
     WHERE mine.account_id = ? AND mine.first_seen_at >= ? AND mine.baseline_min > 0 AND mine.excluded = 0
       AND t.platform IN (SELECT value FROM json_each(?)) AND t.account_id IS NOT NULL AND t.excluded = 0 AND t.playtime_min > 0
+      -- (a PC also counts other stores' games: only this store's are in the account's total)
+      AND (t.platform != 'pcgames' OR t.ext_id LIKE ?)
       -- Two accounts can be two people. A first total alone cannot tell which one it covers.
       AND NOT EXISTS (SELECT 1 FROM entries other
         WHERE other.game_id = t.game_id AND other.platform = t.platform AND other.account_id != t.account_id
           AND other.excluded = 0 AND other.playtime_min > 0)
       AND json_extract(t.hist, '$.library_adjustment') IS NULL AND json_extract(t.hist, '$.manual') IS NULL
       AND json_extract(mine.hist, '$.same_play') IS NULL AND json_extract(mine.hist, '$.library_adjustment') IS NULL
-    ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify(LEAVE_TO_SOURCE));
+    ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify([...LEAVE_TO_SOURCE, 'pcgames']), `${account.platform}:%`);
   const sittings = db.prepare(`SELECT id, minutes, started_at, ended_at,
       note IS NULL AND window_start = started_at AND window_end = ended_at adjustable
     FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'sync'

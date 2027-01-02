@@ -107,7 +107,7 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
 
   test('an iPad: the count in the chosen section can be read', async () => {
     for (const viewport of [{ width: 834, height: 1210 }, { width: 1210, height: 834 }]) {
-      const { page, close } = await inApp('/librarian', 'server', { viewport });
+      const { page, close } = await inApp('/library', 'server', { viewport });
       try {
         const c = await page.evaluate(() => {
           const chip = document.querySelector('.subnav .chip.on');
@@ -597,7 +597,10 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await page.waitForFunction(() => window.scrollY <= 2);
     await tab('/library');
     await page.waitForURL('**/library');
-    await page.getByText('2 games · 13h 30m total').waitFor();
+    // The iPhone keeps the previous page for the back gesture. Only the
+    // active Library should satisfy either check, even during the transition.
+    const total = page.locator('#view').getByText('2 games · 13h 30m total', { exact: true });
+    await total.waitFor();
     await page.locator('.top-more').click();
     await page.locator('#view a[href="/settings"]').click();
     await page.getByRole('searchbox', { name:'Search settings' }).fill('backups');
@@ -611,7 +614,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await page.getByRole('button', { name:'Back to Settings' }).click();
     await page.getByRole('button', { name:'Back to More' }).click();
     await page.getByRole('button', { name:'Back to Library' }).click();
-    await page.getByText('2 games · 13h 30m total').waitFor();
+    await total.waitFor();
   } finally { await close(); lib.close(); }
 });
 

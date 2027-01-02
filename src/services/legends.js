@@ -20,16 +20,17 @@ import { membership, unitGame, careerGames } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
 import { GENS, GEN_BY_ID, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
+import { studioIndex, studioDetail, studioBrief, studiosToFind, knownStudio } from './studios.js';
 import { careerPlays, windowPlays, platformPlays, brief, tell } from './legends/story.js';
 
 export { addEra, updateEra, removeEra, listEras, dismissEra } from './legends/eras.js';
-export const LEGEND_KINDS = ['series', 'maker', 'generation', 'trend', 'genre', 'platform', 'era', 'career'];
+export const LEGEND_KINDS = ['series', 'developer', 'maker', 'generation', 'trend', 'genre', 'platform', 'era', 'career'];
 
 /** A trend shows up from this many of its games in a library. */
 const TREND_MIN_GAMES = 2;
 /** A genre, from this many: one horror game is not a horror career. */
 const GENRE_MIN_GAMES = 3;
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', pcgames: 'PC games', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
 // (a console you typed by its key: its own name, Xbox 360 and not X360)
 const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) || (/^(?:pc|gog|ea|vr|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
 // a place play happened: a console by its own name (a Switch you played on is not "imported games"), else the platform's
@@ -153,13 +154,36 @@ export function legends(db, settings, { now = Date.now(), named = false } = {}) 
   });
 }
 
+/**
+ * The studios, each with the games that credit it: narrower than Makers, with no parent company and no
+ * publisher. A game two studios made counts once for each. A well-known studio's own list
+ * (data/studios.js) also brings its games that came with no credit.
+ */
+function developerIndex(db, now) {
+  return libraryMemo(db, `legends:credits:${dayKey(now)}`, () => {
+    const { games } = careerGames(db, { now });
+    const { credits } = studioIndex(db, { now });
+    const items = [];
+    for (const [id, { name, ids }] of credits) items.push({ kind: 'developer', id, name, ...brief(careerPlays([...ids].map((x) => games.get(x)).filter(Boolean))), ...studioBrief(db, id, { now }) });
+    items.sort((a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name));
+    const rank = { developer: items.filter((c) => c.minutes > 0).map((c) => [c.id, c.minutes]) };
+    const total = [...games.values()].reduce((sum, g) => sum + g.minutes, 0);
+    return { items, standing: { total, rank } };
+  });
+}
+
+/** Every studio with a game of yours, the most played first, and the well-known ones you have nothing of. */
+export function developers(db, { now = Date.now() } = {}) {
+  return { items: developerIndex(db, now).items, others: studiosToFind(db, { now }) };
+}
+
 /** One legend's story, or null: { kind, id, name, tagline, window, totals, chapters, years, months, games, series, platforms, ...its kind's own }. */
 export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
   if (!LEGEND_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${LEGEND_KINDS.join(', ')}`);
   const today = dayKey(now);
   const eras = listEras(settings);
   return keptLibraryMemo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
-    const m = kind === 'series' ? seriesCareer(db, now) : membership(db, { now });
+    const m = kind === 'series' || kind === 'developer' ? seriesCareer(db, now) : membership(db, { now });
     const L = { kind, id: String(id), today, seriesNames: m.seriesNames, window: null };
     let own = {};
     if (kind === 'series') {
@@ -169,10 +193,19 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
         // counted as the Series page counts it: two editions of one entry are one game, an add-on is none
         count: { games: f.games, played: f.played, finished: f.finished } });
       own = { series_detail: f };
+    } else if (kind === 'developer') {
+      // (any name a studio goes by opens its page; a well-known one has a page with no game of yours too)
+      const known = knownStudio(id);
+      const credit = studioIndex(db, { now }).credits.get(known?.id || id);
+      if (!credit && !known) return null;
+      const ids = credit?.ids || new Set();
+      Object.assign(L, { id: known?.id || id, name: known?.name || credit.name, tagline: 'Games in your library that credit this studio, including the ones it made with others.', plays: careerPlays([...ids].map((x) => m.games.get(x)).filter(Boolean)) });
+      own = { studio_detail: studioDetail(db, { id: L.id, name: L.name, ids, seriesNames: m.seriesNames, now }) };
     } else if (kind === 'maker') {
       const name = MAKER_BY_ID.get(id)?.name || m.studios.get(id);
       if (!name) return null;
       Object.assign(L, { name, tagline: MAKER_BY_ID.has(id) ? 'The games they made and published' : 'A studio you keep coming back to', plays: playsOf(m, m.sets.maker.get(id)) });
+      own = { studio_detail: studioDetail(db, { name, ids: new Set(m.sets.maker.get(id)), seriesNames: m.seriesNames, now }) };
     } else if (kind === 'generation') {
       const g = GEN_BY_ID.get(id);
       if (!g) return null;
@@ -250,7 +283,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
     if (kind !== 'era') L.achievements = L.plays.reduce((a, p) => a + (p.game.unlocked || 0), 0);
     const story = tell(L);
     // where it stands: its share of all the time on record, and its place among its kind
-    const st = kind === 'series' ? seriesStandings(db, now) : standings(db, now);
+    const st = kind === 'series' ? seriesStandings(db, now) : kind === 'developer' ? developerIndex(db, now).standing : standings(db, now);
     const list = st.rank[kind] || null;
     const at = list ? list.findIndex((x) => x[0] === L.id) : -1;
       // (first of one is no place: left out)

@@ -5,7 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
-import { widgetCover, bestWeek } from '../src/services/glance.js';
+import { glance, widgetCover, bestWeek } from '../src/services/glance.js';
 
 // Wednesday 2026-03-18 15:00 local
 const NOW = local(2026, 3, 18, 15);
@@ -73,10 +73,54 @@ describe('the glance', () => {
     assert.ok(JSON.stringify(x).length < 16_000);
   });
 
+  test('Home Assistant says the same, though it asks for less', async () => {
+    await h.call('PATCH', `/games/${g.c}`, { status: 'backlog' });
+    const next = [];
+    for (const change of [() => {}, () => h.call('PATCH', `/games/${g.b}`, { status: 'completed' }), () => h.call('PATCH', `/games/${g.c}`, { hidden: true }), () => h.call('PATCH', `/games/${g.c}`, { hidden: false })]) {
+      await change();
+      const ha = await h.get('/homeassistant/state'); // (asked first: it must not lean on the other)
+      const x = await h.get('/glance');
+      assert.deepEqual([ha.today_minutes, ha.week_minutes, ha.usual_week_minutes, ha.year_minutes, ha.finished_this_year],
+        [x.today.minutes, x.week.minutes, x.week.usual_minutes, x.year.minutes, x.year.finished]);
+      assert.deepEqual(ha.up_next, x.up_next);
+      next.push(ha.up_next?.title ?? null);
+    }
+    assert.ok(next.includes('Cinder'), `a game to play next was said: ${next}`);
+    await h.call('PATCH', `/games/${g.b}`, { status: 'unset' });
+    await h.call('PATCH', `/games/${g.c}`, { status: 'unset' });
+  });
+
   test('a suggestion only when it is not the game in hand', async () => {
     const x = await h.get('/glance');
     if (x.up_next) assert.notEqual(x.up_next.game_id, x.playing.game_id);
   });
+});
+
+test('a live game outside the five leaders keeps its own last seven days', async () => {
+  const h = await startApp();
+  try {
+    const now = Date.now();
+    const day = (daysAgo) => { const d = new Date(now); d.setDate(d.getDate() - daysAgo); d.setHours(10, 0, 0, 0); return d.getTime(); };
+    const game = await addGame(h, 'Back in rotation');
+    const live = (game_id) => glance(h.db, { now, nowPlaying: [{ game_id, title: 'Back in rotation', minutes: 7 }] });
+    assert.equal(live(game).playing.week_minutes, 0);
+    for (let i = 0; i < 6; i++) {
+      const id = await addGame(h, 'Leader ' + i);
+      await logSession(h, id, day(1) + i * 3600000, 40 + i);
+    }
+    await logSession(h, game, day(7), 120);
+    await logSession(h, game, day(6), 14);
+    await logSession(h, game, day(2), 9);
+    const result = live(game);
+    assert.equal(result.week.games.length, 3);
+    assert.ok(!result.week.games.some(g => g.game_id === game));
+    assert.equal(result.playing.live, true);
+    assert.equal(result.playing.minutes_now, 7);
+    assert.equal(result.playing.week_minutes, 23);
+    await logSession(h, game, day(3), 2);
+    assert.equal(live(game).playing.week_minutes, 25);
+    assert.equal(glance(h.db, { now }).playing.week_minutes, 45);
+  } finally { await h.close(); }
 });
 
 test('covers come at a widget size, https only', () => {
@@ -94,4 +138,43 @@ test('the best week: calendar weeks from the chosen first day', () => {
   assert.deepEqual(bestWeek(days, 1), { from: '2026-03-16', minutes: 110 });
   assert.deepEqual(bestWeek(days, 0), { from: '2026-03-15', minutes: 140 });
   assert.equal(bestWeek({}, 1), null);
+});
+
+describe('the year of the Your year widget in January', () => {
+  let h; let cinder;
+  const log = (y, m, d, hour, minutes, to = h) => logSession(to, cinder, local(y, m, d, hour), minutes);
+  before(async () => {
+    guardNetwork();
+    clock.install(local(2026, 12, 20, 15));
+    h = await startApp();
+    cinder = await addGame(h, 'Cinder');
+    await log(2026, 12, 14, 18, 90);
+    await log(2026, 12, 20, 12, 60);
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('until the new year has play it is the year just over, whole', async () => {
+    clock.install(local(2027, 1, 2, 9));
+    const { year } = await h.get('/glance');
+    assert.equal(year.year, 2026);
+    assert.equal(year.minutes, 150);
+    assert.equal(year.games, 1);
+    assert.equal(year.days['2026-12-14'], 90);
+    assert.equal(year.best_week.minutes, 150);
+    assert.equal(year.top[0].title, 'Cinder');
+    const ha = await h.get('/homeassistant/state');
+    assert.equal(ha.year_minutes, 0, 'Home Assistant still says this year');
+  });
+
+  test('the first play of the new year starts it', async () => {
+    await log(2027, 1, 2, 7, 45);
+    const { year } = await h.get('/glance');
+    assert.deepEqual([year.year, year.minutes, Object.keys(year.days)], [2027, 45, ['2027-01-02']]);
+  });
+
+  test('from February a year without play is an empty year', async () => {
+    clock.install(local(2028, 2, 1, 9));
+    const { year } = await h.get('/glance');
+    assert.deepEqual([year.year, year.minutes], [2028, 0]);
+  });
 });

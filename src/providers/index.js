@@ -23,6 +23,7 @@ import { lishogi } from './lishogi.js';
 import { tachi } from './tachi.js';
 import { bungie } from './bungie.js';
 import { itch } from './itch.js';
+import { gog, epic, pcgames } from './galaxy.js';
 import { modelFor } from '../services/model.js';
 
 // 'custom' accounts have no remote API: playtime is pushed to
@@ -67,12 +68,12 @@ const custom = {
 };
 
 // (looked up by names a request sends: nothing but these)
-export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, gamevault, lichess, guildwars2, questarr, chesscom, activitywatch, gamescrobbler, tetrio, drop, gaseous, onlinego, homeassistant, rescuetime, zaparoo, muos, lishogi, tachi, bungie, itch, custom };
+export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, gamevault, lichess, guildwars2, questarr, chesscom, activitywatch, gamescrobbler, tetrio, drop, gaseous, onlinego, homeassistant, rescuetime, zaparoo, muos, lishogi, tachi, bungie, itch, gog, epic, pcgames, custom };
 
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null, { onDevice = false } = {}) {
-  return Object.values(providers).filter((p) => !only || p.id === 'custom' || only.includes(p.id)).map((p) => ({
-    id: p.id, label: p.label, fields: onDevice ? p.fields.filter((f) => !f.server_only) : p.fields, notes: p.notes, need: p.need || null, minutes: p.minutes || null, about: p.about || null, push: !!p.push, group: p.group || null, exact: !!p.exact, capabilities: p.capabilities,
+  return Object.values(providers).filter((p) => (!only || p.id === 'custom' || only.includes(p.id)) && !(onDevice && p.helper)).map((p) => ({
+    id: p.id, label: p.label, fields: onDevice ? p.fields.filter((f) => !f.server_only) : p.fields, notes: p.notes, need: p.need || null, minutes: p.minutes || null, about: p.about || null, push: !!p.push, ...(p.helper ? { helper: p.helper } : {}), group: p.group || null, exact: !!p.exact, capabilities: p.capabilities,
     history_model: modelFor(p).describe(), history: p.profile?.history || null,
     presence_interval_sec: p.profile?.presence?.interval_sec || null, sync_after_session_sec: p.profile?.presence?.sync_after_sec || null,
     can_enrich: !!p.enrich,

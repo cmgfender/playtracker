@@ -20,7 +20,12 @@ function memberLabels(people) {
 const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]).join('').toUpperCase();
 const avatar = m => `<span aria-hidden="true" class="hh-avatar hh-c${m.color}">${clean(initials(m.name))}</span>`;
 const button = (key, text, main=false, id='') => `<button type="button" data-hh="${key}" data-key="${clean(id)}" class="btn${main?' primary':''}">${clean(text)}</button>`;
-const field = (name, label, type='text', value='') => `<label class="hh-field">${clean(label)}<input class="input" name="${name}" type="${type}" value="${clean(value)}" autocomplete="${type==='password'?name==='current'?'current-password':'new-password':'off'}" required maxlength="${type==='password'?256:40}"></label>`;
+const field = (name, label, type='text', value='', options={}) => {
+  const fill = options.fill ?? (type==='password' ? name==='current'?'current-password':'new-password' : 'off');
+  const max = options.max ?? (type==='password'?256:40);
+  const literal = options.literal ? ' autocapitalize="off" spellcheck="false"' : '';
+  return `<label class="hh-field">${clean(label)}<input class="input" name="${name}" type="${type}" value="${clean(value)}" autocomplete="${fill}" required maxlength="${max}"${literal}></label>`;
+};
 const secret = field('password','Personal password · 8 or more characters','password');
 const current = field('current','Your personal password','password');
 const device = field('device','Device name','text', window.vestigoApp ? 'My '+DEVICE : /Mobile|Android/.test(navigator.userAgent) ? 'My phone' : 'My browser');
@@ -44,7 +49,7 @@ function conceal() {
   document.body.classList.remove('hh-covered');
   scrub();
 }
-export function leaveHousehold(path='/', notify=true) {
+export function leaveHousehold(path='/', notify=true, unlocked=false) {
   if (leaving) return;
   leaving = true;
   conceal();
@@ -52,7 +57,7 @@ export function leaveHousehold(path='/', notify=true) {
     try { localStorage.setItem(boundary, String(Date.now())); } catch { /* cookie is already revoked */ }
   }
   // A fresh document also discards pending UI updates and search state.
-  history.replaceState(null,'',path);
+  history.replaceState(unlocked ? {householdUnlocked:true} : null,'',path);
   location.reload();
 }
 // A local lock is immediate even if the server cannot be reached. Persist
@@ -303,6 +308,9 @@ export function takeHouseholdLink() {
 export function startHousehold(st,{token,probe}={}) {
   family=st.household;
   if (!family) return false;
+  // A successful POST is not proof that this browser kept the session.
+  const returning=history.state?.householdUnlocked===true;
+  if (returning) history.replaceState(null,'');
   const pending=pendingAction();
   if (pending) { closeScreen(pending); return true; }
   if (probe || token || !family.me || family.unavailable) {
@@ -399,19 +407,54 @@ export function startHousehold(st,{token,probe}={}) {
         leaveHousehold('/#join='+found,false);
       });
     }
-    function unlock(person, recover=false) {
-      const body = (person ? line(person,'') : field('name','Member name')) +
-        (recover ? field('code','Recovery code') + secret + details('Other devices will be signed out and existing API keys revoked.') : field('password','Personal password','password')) +
+    function unlock(person, recover=false, previous=null) {
+      const body = (person ? line(person,'') : field('name','Member name','text','',{fill:'username',literal:true})) +
+        (recover ? field('code','Recovery code','text','',{literal:true}) + secret + details('Other devices will be signed out and existing API keys revoked.') : field('password','Personal password','password','',{fill:'current-password'})) +
         device + `<div class="hh-actions">${family.people.length ? button('back','Back') : ''}${button('recover',recover?'Use password':'Forgot password?')}</div>
         ${window.vestigoApp && !recover && !person ? button('invited','I have an invitation link') : ''}`;
       page(recover?'Recover access':'Unlock your library',body,recover?'Reset password':'Unlock',async (key,_,data)=>{
         if (key==='back') return picker();
-        if (key==='recover') return unlock(person,!recover);
+        if (key==='recover') return unlock(person,!recover,{
+          name:card.querySelector('[name=name]')?.value, device:card.querySelector('[name=device]').value,
+        });
         if (key==='invited') return invited();
-        finish(await request(recover?'recover':'unlock',{id:person?.id,...data}));
+        if (recover) {
+          data.code=data.code.trim();
+          return finish(await request('recover',{id:person?.id,...data}));
+        }
+        const submit=card.querySelector('button[type=submit]');
+        submit.textContent='Unlocking…';
+        submit.disabled=true;
+        try {
+          const result=await request('unlock',{id:person?.id,...data});
+          if (!result?.device || !result.me?.id) throw unavailable();
+          leaveHousehold('/',true,true);
+        } catch (err) {
+          // The browser can accept a cookie before losing the response body.
+          // Confirm the session once, never replay credentials.
+          if (err.offline || err.status===401) {
+            const live=await householdStatus().catch(()=>null);
+            const me=live?.household?.me;
+            if (live?.authenticated && live.household?.device && me?.id) {
+              if (person ? me.id===person.id : me.name?.toLowerCase()===data.name.trim().toLowerCase())
+                return leaveHousehold('/',true,true);
+              throw new Error('Someone else signed in on this device. Reload Vestigo to check who is signed in.');
+            }
+          }
+          throw err;
+        } finally {
+          if (!leaving) { submit.textContent='Unlock'; submit.disabled=false; }
+        }
       });
+      // Only carry these two labels between steps for the same person.
+      if (previous) {
+        if (!person) card.querySelector('[name=name]').value=previous.name;
+        card.querySelector('[name=device]').value=previous.device;
+        if (person || previous.name?.trim()) card.querySelector(recover?'[name=code]':'[name=password]').focus();
+      }
     }
     picker();
+    if (returning) card.querySelector('.hh-error').textContent='Your browser didn’t keep the sign-in. Check that cookies are allowed for this server, then unlock again.';
     return true;
   }
 
@@ -437,27 +480,31 @@ function watchSession() {
   window.addEventListener('pageshow',e=>{ if(e.persisted) leaveHousehold('/',false); });
   // Each trip to the background invalidates any status read already in flight.
   // A quick return must not wait for or reveal content from an older check.
-  let visit=0, checking=null, hiddenAt=0;
+  let visit=0, checking=null, hiddenAt=0, away=0;
   async function check() {
     if (leaving || changing || checking===visit || document.hidden) return;
-    if (family.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
+    if (family.shared && away>=60000) return closeScreen('lock');
     const started=visit;
     checking=started;
     try {
-      const current = (await householdStatus()).household;
+      const status=await householdStatus();
       if (started!==visit || document.hidden || leaving || changing) return;
-      if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
-      if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
+      const current=status.household;
+      // Ownership can change on another screen while the device stays the
+      // same. Rebuild the page before showing controls from the old role.
+      if (!status.authenticated || !current?.me?.id || current.unavailable ||
+          current.device!==family.device || current.me.id!==family.me.id ||
+          current.me.role!==family.me.role) return leaveHousehold('/',false);
+      if (current.shared && away>=60000) return closeScreen('lock');
       family=current;
-      hiddenAt=0;
+      away=0;
       document.querySelector('#hh-retry')?.remove();
       if (previousTitle!=null) document.title=previousTitle;
       previousTitle=undefined;
       document.body.classList.remove('hh-covered');
       document.body.style.visibility='';
     } catch (err) {
-      if (started!==visit || leaving || changing || document.hidden || (!hiddenAt && !err.proxySignIn)) return;
-      hiddenAt ||= Date.now();
+      if (started!==visit || leaving || changing || document.hidden || (previousTitle==null && !err.proxySignIn)) return;
       cover();
       // A modal sheet may already be open. Keep the retry controls above it.
       let retry=document.querySelector('#hh-retry');
@@ -488,7 +535,13 @@ function watchSession() {
       visit++;
       hiddenAt ||= Date.now();
       cover();
-    } else check();
+    } else {
+      // Time spent waiting for a live check is foreground time. Keep the
+      // library covered until that check completes.
+      if (hiddenAt) away+=Math.max(0,Date.now()-hiddenAt);
+      hiddenAt=0;
+      check();
+    }
   }
   document.addEventListener('visibilitychange',visibility);
   if (document.hidden) visibility();
@@ -735,7 +788,7 @@ export function mountHousehold(host, auth, api) {
       ${auth.auth_enabled ? button('setup','Set up household',true) : '<a class="btn primary" href="/settings#security">Set a server password first</a>'}</div>`;
     bind(host,()=>sheet('Keep your library',details('Your games, history, settings and accounts stay with you. Vestigo checks a recovery copy first. Other browsers will need to sign in again.')+
       field('household','Household name')+details('Guests will see this name and '+location.host+' when they join.')+
-      field('name','Your name')+field('current','Current server password','password')+secret+device+details(notice),'Set up household',async (key,id,data)=>{
+      field('name','Your name')+field('current','Current server password','password','',{max:1024})+secret+device+details(notice),'Set up household',async (key,id,data)=>{
       finish(await request('setup',data),'/settings#household');
     }));
     return;

@@ -19,7 +19,7 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 test('moods and scenes are read from plain words, with what they must not be', () => {
   const read = (text) => { const q = parseAsk(text, 2026); return [q.vibes, q.unvibes, q.terms]; };
   for (const [text, vibes, without = []] of [
-    ['rainy night', ['Rainy night']], ['something for a rainy Sunday afternoon', ['Rainy night']], ['cozy', ['Cozy']], ['dark and tense', ['Tense', 'Dark']], ['Late at night', ['Late night']],
+    ['rainy night', ['Rainy night']], ['something for a rainy Sunday afternoon', ['Rainy afternoon']], ['cozy', ['Cozy']], ['dark and tense', ['Tense', 'Dark']], ['Late at night', ['Late night']],
     ['not too hard', [], ['Hard']], ['cozy but not cute', ['Cozy'], ['Cute']], ['long day at work', ['After work']], ['turn my brain off', ['Easy on the brain']], ['with my wife', ['On the couch together']],
     ['a good story, nothing too sad', ['Story rich'], ['Emotional']], ['one more run', ['One more turn']], ['lazy sunday', ['Lazy Sunday']],
   ]) assert.deepEqual(read(text).map((x) => [...x].sort()), [[...vibes].sort(), without, []], text);
@@ -29,6 +29,42 @@ test('moods and scenes are read from plain words, with what they must not be', (
   assert.equal(parseAsk('something like Dark Souls but not horror', 2026).like, 'dark souls');
   assert.deepEqual(parseAsk('no horror', 2026).without, ['Horror']);
   for (const s of ['not ', 'no no ', 'dark ', 'rainy ', 'with ', '\uE000']) { const at = performance.now(); readVibes(` ${s.repeat(Math.floor(158 / s.length))} `); assert.ok(performance.now() - at < 100, s); }
+});
+
+test('read the whole scene, including time of day and ordinary ways to say it', () => {
+  for (const day of ['', 'Monday ', 'Tuesday ', 'Wednesday ', 'Thursday ', 'Friday ', 'Saturday ', 'Sunday ']) {
+    for (const time of ['morning', 'afternoon', 'night', 'evening']) {
+      const q = parseAsk(`something for a rainy ${day}${time}`, 2027);
+      assert.deepEqual([q.chips, q.terms], [[`Rainy ${time === 'evening' ? 'night' : time}`], []], day + time);
+    }
+  }
+  for (const [query, want] of [
+    ['rainy-day vibes', 'Rainy day'], ['rain this morning', 'Rainy morning'], ['raining tonight', 'Rainy night'],
+    ['quiet Saturday morning', 'Quiet morning'], ['Sunday morning coffee', 'Quiet morning'], ['a slow afternoon', 'Slow afternoon'],
+    ['quiet before bed', 'Before bed'], ['a sunny evening', 'Sunny evening'], ['snowy morning', 'Snowed in'],
+    ['I’m exhausted', 'Low energy'], ['something to play on my lunch break', 'Short sessions'],
+    ['a cozy farming sim', 'Farming, Cozy'], ['something like a movie', 'Story rich'], ['chill vibes', 'Relaxing'],
+    ['no violence', 'Not violent'], ['nothing scary or stressful', 'Not tense, No horror'],
+    ['no horror or gore', 'Not gory, No horror'], ['couch co-op', 'Couch co-op'], ['online co-op', 'Online co-op'],
+    ['co-op on the couch', 'Couch co-op'], ['something like a rainy morning', 'Rainy morning'],
+    ['after a long day', 'After work'], ['rainy morning coffee', 'Rainy morning'],
+    ['it’s raining outside this morning', 'Rainy morning'], ['sunny Saturday morning', 'Sunny morning'],
+    ['just want to switch off', 'Easy on the brain'], ['roguelikes', 'Roguelike'], ['roguelites', 'Roguelite'],
+    ['no jump scares', 'Not jump scares'], ['no stress', 'Relaxing'], ['no thinking', 'Easy on the brain'],
+    ['nothing too long', 'Up to 10 h to finish'], ['something I can finish in 5 hours', 'Up to 5 h to finish'],
+  ]) {
+    const q = parseAsk(query, 2027);
+    assert.deepEqual([q.chips.join(', '), q.terms, q.like], [want, [], null], query);
+  }
+  assert.equal(parseAsk('games like Outer Wilds without horror', 2027).like, 'outer wilds');
+});
+
+test('a cooperative game needs evidence for how you can play it', () => {
+  for (const [name, tag, other] of [['Couch co-op', 'Local Co-Op', 'Online Co-Op'], ['Online co-op', 'Online Co-Op', 'Local Co-Op']]) {
+    assert.equal(vibeOf(name, { steam: new Map([[other, 1]]) }).fit, 0);
+    assert.equal(vibeOf(name, { kinds: new Set(['Co-operative']) }).fit, 0);
+    assert.ok(vibeOf(name, { steam: new Map([[tag, 1]]) }).fit >= FITS);
+  }
 });
 
 test('every vibe uses tags Steam has, and a game with all of them fits it', () => {
@@ -69,6 +105,20 @@ describe('with a library', () => {
   });
   beforeEach(() => h.db.prepare("DELETE FROM settings WHERE key IN ('suggest_taste', 'steam_reviews')").run());
   after(async () => { await h.close(); restoreNetwork(); clock.uninstall(); });
+
+  test('rainy daytime prefers relaxing games, preserves exclusions and never invents evidence', async () => {
+    for (const time of ['morning', 'day', 'afternoon']) {
+      const r = await ask(`Rainy ${time}`);
+      assert.deepEqual(r.asked, { understood: [`Rainy ${time}`], ignored: [] });
+      assert.equal(r.picks[0].game_id, g.farm);
+      assert.ok(!ids(r).some((id) => [g.noir, g.dread, g.plain].includes(id)));
+    }
+    assert.deepEqual(ids(await ask('rainy morning without farming')), []);
+    assert.deepEqual(ids(await ask('a cozy farming sim')), [g.farm]);
+    assert.ok(!ids(await ask('no horror or gore')).includes(g.boom));
+    assert.deepEqual((await ask('rainy morning zeppelin')).asked.ignored, ['zeppelin']);
+    assert.deepEqual(ids(await ask('quiet before bed')), [g.farm]);
+  });
 
   test('a rainy night: the games that feel like it, the best fit first, and who says so', async () => {
     const r = await ask('rainy night');

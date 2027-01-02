@@ -33,7 +33,7 @@ test('empty deck has anonymous clues and the local occasion comes first', t => {
   const {read} = setup(t);
   const empty = read(at('2024-02-29'));
   assert.equal(empty.found.length,0);
-  assert.equal(empty.hints.length,600);
+  assert.equal(empty.hints.length,603);
   assert.equal(empty.hints[0].today,true);
   assert.match(empty.hints[0].clue,/February 29/);
   for (const card of empty.hints) {
@@ -54,7 +54,7 @@ test('use the earliest qualifying day regardless of input order, once per discov
   assert.equal(found('lucky').day,'2022-05-13');
   assert.equal(found('halloween').games[0].title,'Aurora');
   assert.equal(read().found.length,new Set(read().found.map(x=>x.id)).size);
-  assert.equal(read().found.length+read().hints.length,600);
+  assert.equal(read().found.length+read().hints.length,603);
 });
 
 test('play still to come counts once it has ended, with nothing written in between; a clock set back takes it away', t => {
@@ -211,6 +211,9 @@ const run = (from, n, step = 1, { id = 1, time = '12:00', minutes = 10 } = {}) =
   session(new Date(Date.parse(from) + i * step * 86400000).toISOString().slice(0,10), time, minutes, id));
 const monthly = (year, n) => Array.from({length:n}, (_,i) => session(`${year + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2,'0')}-14`));
 const examples = {
+  stationBreak:[session('2016-05-17','10:00',22),session('2016-05-17','10:22',38,2)],
+  sideB:[15,24,24,15].map((n,i)=>session('2016-05-18',String(10+i)+':00',n,[1,2,2,1][i])),
+  partySpell:['Riven','Portal','Gris'].map((title,i)=>({...session('2016-05-19',String(10+i)+':00',20,i+1),title})),
   leap:days('2024-02-29'), lucky:days('2024-09-13'), halloween:days('2024-10-31'),
   pie:days('2024-03-14'), jester:days('2024-04-01'), fourth:days('2024-05-04'),
   slot:days('2024-07-07'), byte:days('2024-09-12'), sticks:days('2024-11-11'),
@@ -531,7 +534,7 @@ for (const [key, steps] of Object.entries(examples)) {
     assert.ok(award?.name && award.note && award.theme && RARITIES.includes(award.rarity));
     assert.ok(award.games.some(g => g.id === last.id));
     assert.equal(new Set(award.games.map(g=>g.id)).size,award.games.length);
-    assert.equal(h.read().found.length + h.read().hints.length,600);
+    assert.equal(h.read().found.length + h.read().hints.length,603);
     h.db.prepare('UPDATE entries SET excluded=1 WHERE game_id=?').run(last.id);
     assert.equal(h.found(key),undefined);
     h.db.prepare('UPDATE entries SET excluded=0 WHERE game_id=?').run(last.id);
@@ -544,10 +547,10 @@ for (const [key, steps] of Object.entries(examples)) {
 test('a fresh deck has twenty-one themes and every clue has an independent example', t => {
   const {read} = setup(t);
   const {hints} = read();
-  assert.equal(Object.keys(examples).length + aboutTheDeck.length,600);
+  assert.equal(Object.keys(examples).length + aboutTheDeck.length,603);
   assert.equal(new Set(hints.map(x => x.theme)).size,21);
-  assert.equal(new Set(hints.map(x => x.hint)).size,600);
-  assert.equal(new Set(hints.map(x => x.clue)).size,600);
+  assert.equal(new Set(hints.map(x => x.hint)).size,603);
+  assert.equal(new Set(hints.map(x => x.clue)).size,603);
 });
 
 test('every card has one rarity, and harder ones are fewer from rare up', () => {
@@ -646,7 +649,7 @@ test('the same pair must share an earlier day, even after many separate visits',
   assert.equal(h.found('reunion').since,'2023-04-01');
 });
 
-test('all 600 in one library, complete removal, restore and one corrected session', t => {
+test('all 603 in one library, complete removal, restore and one corrected session', t => {
   const h = setup(t);
   const {db} = h;
   let id = 5;
@@ -671,11 +674,11 @@ test('all 600 in one library, complete removal, restore and one corrected sessio
   h.play(1,'2003-05-25');
   const first = h.read();
   assert.deepEqual(first.hints,[]);
-  assert.equal(new Set(first.found.map(x=>x.name)).size,600);
+  assert.equal(new Set(first.found.map(x=>x.name)).size,603);
   assert.deepEqual(first.found.map(x=>x.id).sort(),[...Object.keys(examples),...aboutTheDeck].sort());
   db.exec('UPDATE games SET hidden=1');
   assert.deepEqual(h.read().found,[]);
-  assert.equal(h.read().hints.length,600);
+  assert.equal(h.read().hints.length,603);
   db.exec('UPDATE games SET hidden=0');
   assert.deepEqual(h.read(),first);
   db.prepare('DELETE FROM sessions WHERE started_at=?').run(at('2023-12-31','23:55'));
@@ -876,7 +879,7 @@ test('what the unlocks earned is kept through play, and follows every change to 
   for (const a of examples.uSpotless) record(h,a);
   let reads = 0;
   const { prepare } = h.db;
-  h.db.prepare = sql => { if (/FROM achievements a /.test(sql)) reads++; return prepare.call(h.db, sql); };
+  h.db.prepare = sql => { if (/FROM achievements NOT INDEXED/.test(sql)) reads++; return prepare.call(h.db, sql); };
   const reread = what => { const before = reads; const found = h.found('uSpotless'); return [what, reads > before, !!found]; };
   assert.deepEqual(reread('first'), ['first', true, true]);
   h.play(2,'2026-05-01');
@@ -960,6 +963,8 @@ test('cards about themes, rarities and discovery days follow what was found', t 
   assert.equal(h.found('constellation'),undefined);
   [5,7,13,24,59,90,99,100,111,123,194,222,256,720,88,101,180,365].forEach((n,i) => h.play(2,'2022-07-'+String(i+1).padStart(2,'0'),'10:00',n));
   ['metronome','fade','twice','bells'].forEach((k,i) => examples[k].forEach(a => record(h,{...a,id:i+1,day:a.day.replace('2024-01','2024-0'+(i+1))})));
+  assert.equal(h.found('constellation'),undefined);
+  for (const action of [...examples.sideB,...examples.stationBreak]) record(h,action);
   assert.match(h.found('constellation').note,/Stopwatch/);
 });
 
@@ -1071,4 +1076,15 @@ test('stories that must come in order, and editions that are the same game', t =
   assert.equal(h.found('gMasks'),undefined);
   for (const [i,n] of ['Hearts of Iron','The Last of Us','The Last of Us Part I'].entries()) record(h,{ ...finish('2022-04-0'+(i+1),null,null,i+20), title:n });
   assert.equal(h.found('gEndure'),undefined);
+});
+
+test('the three new clues ignore near misses, overlap and window estimates', t=>{
+  const h=setup(t);
+  h.play(1,'2016-05-17','10:00',22);
+  h.play(2,'2016-05-17','10:23',38);
+  for(const action of examples.sideB) record(h,action.time==='13:00'?{...action,minutes:16}:action);
+  for(const action of examples.partySpell) record(h,action.id===2?{...action,time:'10:10'}:action);
+  h.play(1,'2016-05-20','10:00',22,{confidence:'window'});
+  h.play(2,'2016-05-20','10:22',38);
+  for (const id of ['stationBreak','sideB','partySpell']) assert.equal(h.found(id),undefined);
 });

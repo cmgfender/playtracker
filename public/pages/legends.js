@@ -6,10 +6,11 @@ import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
 import { arrow, emptyState, prose, mainGamesWords } from './shared.js';
 import { lookVars } from './franchises.js';
 import { seriesPage } from './series.js';
+import { studioPage, developersPage } from './studio.js';
 import { shows, shownStories } from '../show.js';
 
-const KIND = { series: 'Series', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
-const KINDS = { series: 'series', maker: 'makers', generation: 'generations', trend: 'trends', genre: 'genres', platform: 'platforms' };
+const KIND = { series: 'Series', developer: 'Studio', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
+const KINDS = { series: 'series', developer: 'studios', maker: 'makers', generation: 'generations', trend: 'trends', genre: 'genres', platform: 'platforms' };
 const perWeek = (h) => `${h.toLocaleString(undefined, { maximumFractionDigits: 1 })}h a week`;
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const span = (a, b) => (a && b && a !== b ? `${a}–${b}` : a || b || '');
@@ -61,7 +62,7 @@ export async function legendsPage(view, stale) {
   const eras = l.eras.length ? `<div class="fr-grid">${l.eras.map(card).join('')}</div>`
     : `<div class="card lg-empty"><p><b>Name a stretch of your life</b>, such as college, a first job or the year in another city, and see what you played in it: the games that defined it, what was new, how it ended.</p>
         <button class="btn primary" data-era-add>${icon('plus')}Add an era</button></div>`;
-  view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div>${c.games && !l.makers.length && shows('genres') ? `<a href="/legend/developers/all" class="btn sm" data-link>All developers${arrow()}</a>` : ''}</div>
     ${c.games ? `<a class="card lg-career" href="/legend/career/all" data-link><div class="eyebrow">Your career</div>
       <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.played ?? c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
       <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story&nbsp;${arrow()}</div></a>`
@@ -72,7 +73,7 @@ export async function legendsPage(view, stale) {
     ${l.generations.length || l.off_console ? section('generations', 'Console generations', 'What you played on each generation\'s consoles, from when you got one until most of your play moved to the next.', grid(l.generations) + offConsole(l.off_console)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
     ${shows('genres') && (l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
-    ${shows('genres') && l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}
+    ${shows('genres') && l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers'), `<a class="btn sm ghost" href="/legend/developers/all" data-link>All developers${arrow()}</a>`) : ''}
     ${l.platforms.length > 1 ? section('platforms', 'Platforms', 'Where you played', grid(l.platforms)) : ''}`;
   view.addEventListener('click', async (e) => {
     if (e.target.closest('[data-era-add]')) return eraModal();
@@ -162,12 +163,13 @@ function gameRow(g) {
 }
 
 export async function legendPage(view, kind, id, stale) {
-  if (!shows('genres') && (kind === 'genre' || kind === 'maker')) {
+  if (!shows('genres') && ['genre', 'maker', 'developers', 'developer'].includes(kind)) {
     setTitle('Legends');
     view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>Genres and makers are hidden. To see this story, turn on “Genres and details” in Settings.</p></div></div>
       <div class="row wrap"><a href="/settings#show" data-link class="btn primary">What to show</a><a href="/legends" data-link class="btn">Back to Legends</a></div>`;
     return;
   }
+  if (kind === 'developers') return developersPage(view, stale);
   let key = id;
   try { key = decodeURIComponent(id); } catch { /* a malformed %-escape: the id as it is */ }
   const l = await api(`/legends/${kind}/${encodeURIComponent(key)}`);
@@ -176,13 +178,13 @@ export async function legendPage(view, kind, id, stale) {
   setTitle(name);
   const t = l.totals;
   const era = l.era;
-  const back = kind === 'series' ? ['/legends/series', 'Series'] : ['/legends', 'Legends'];
+  const back = kind === 'series' ? ['/legends/series', 'Series'] : kind === 'developer' ? ['/legend/developers/all', 'Developers'] : ['/legends', 'Legends'];
   const SHOWN = 12;
   const what = kind === 'era' ? `${monthYear(l.window.from)} – ${era.to ? monthYear(l.window.to) : 'today'}`
     : kind === 'generation' ? l.generation.short : kind === 'trend' ? (l.peak.to ? `At its height ${l.peak.from}–${l.peak.to}` : `Since ${l.peak.from}`) : '';
-  // a series has a page of its own
-  if (kind === 'series') {
-    seriesPage(view, l, { back: `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>`, standing: standingLine(l), chart: timeChart(l, 'var(--sp-mark)'), mount: mountCharts });
+  // a series has a page of its own, and so has a studio or a maker
+  if (kind === 'series' || l.studio_detail) {
+    (kind === 'series' ? seriesPage : studioPage)(view, l, { back: `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>`, standing: standingLine(l), chart: timeChart(l, 'var(--sp-mark)'), mount: mountCharts });
     return;
   }
   view.innerHTML = `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>

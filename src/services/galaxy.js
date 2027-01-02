@@ -3,6 +3,7 @@
 // agreement allows no other program to collect from its services. The file also holds the games' own
 // sign-in keys: only the tables named here are read, and it is not kept.
 import { createHash } from 'node:crypto';
+import { HttpError } from '../util.js';
 import { platformKey } from './launchers.js';
 import { normalizeTitle } from './titles.js';
 
@@ -27,7 +28,7 @@ const moment = (v) => {
 const markOf = (id) => createHash('sha256').update(`galaxy ${id}`).digest('hex').slice(0, 24);
 
 /** `before`: whose games were read last time, as `person` said then. */
-export function galaxy(db, before) {
+export function galaxy(db, before, { gogOnly = false, profile } = {}) {
   const kinds = new Map(); // piece type -> what it says
   for (const t of db.rows('gamepiecetypes')) if (['title', 'originalTitle', 'myRating'].includes(t.type)) kinds.set(t.id, t.type);
   const people = new Map(); // each GOG user of this computer -> release -> { minutes, last }
@@ -38,13 +39,21 @@ export function galaxy(db, before) {
     if (!games.has(key)) games.set(key, { minutes: 0 });
     return games.get(key);
   };
-  const isKey = (key) => typeof key === 'string' && key.indexOf('_') > 0;
+  const isKey = (key) => typeof key === 'string' && key.indexOf('_') > 0 && (!gogOnly || /^gog_/i.test(key));
   for (const t of db.rows('gametimes')) if (isKey(t.releasekey) && Number(t.minutesingame) > 0) release(t.userid, t.releasekey).minutes = Number(t.minutesingame);
   for (const t of db.rows('lastplayeddates')) if (isKey(t.gamereleasekey) && moment(t.lastplayeddate)) release(t.userid, t.gamereleasekey).last = moment(t.lastplayeddate);
   // one person's: with several users here, the one read before, else the one who played most
   const all = [...people].map(([id, games]) => ({ id, games, minutes: [...games.values()].reduce((a, g) => a + g.minutes, 0) })).sort((a, b) => b.minutes - a.minutes || b.games.size - a.games.size);
-  const again = before ? all.find((x) => markOf(x.id) === before) : null;
-  const me = again || all[0];
+  // The full-library importer previously read rounded IDs. The GOG picker can ask instead of guessing.
+  const exact = before && all.find(x => markOf(x.id) === before);
+  const legacy = !gogOnly && before && !exact ? all.filter(x => /^\d+$/.test(x.id) && markOf(Number(x.id)) === before) : [];
+  const again = exact || (legacy.length === 1 ? legacy[0] : null);
+  const chosen = profile != null ? all.find(x => markOf(x.id) === profile) : null;
+  if (profile != null && !chosen) throw new HttpError(400, 'Choose a person from this Galaxy file.');
+  if (gogOnly && !chosen && all.length && (all.length > 1 || (before && !again))) {
+    return { profiles: all.map(x => ({ key: markOf(x.id), games: x.games.size, minutes: x.minutes, previous: x === again })) };
+  }
+  const me = chosen || again || all[0];
   if (!me) return { rows: [], left_out: 0 };
   const said = new Map(); // release -> { title, originalTitle, myRating }
   for (const p of db.rows('gamepieces')) {
@@ -70,11 +79,11 @@ export function galaxy(db, before) {
     const platform = storeOf(key);
     const twin = platform === 'xbox' ? rows.find((r) => r.platform === 'xbox' && normalizeTitle(r.title) === normalizeTitle(title)) : null;
     if (twin) { twin.playtime_minutes = Math.max(twin.playtime_minutes, Math.round(g.minutes)); if (g.last > (twin.last_played ?? '')) twin.last_played = g.last; continue; }
-    rows.push({ title, platform, playtime_minutes: Math.round(g.minutes), last_played: g.last, hidden: hidden.has(key) || undefined, rating: about.myRating > 0 && about.myRating <= 5 ? about.myRating * 2 : undefined });
+    rows.push({ release: key, title, platform, playtime_minutes: Math.round(g.minutes), last_played: g.last, hidden: hidden.has(key) || undefined, rating: about.myRating > 0 && about.myRating <= 5 ? about.myRating * 2 : undefined });
   }
   return { rows, left_out: unnamed, person: markOf(me.id), notes: [
     ...(unnamed ? [`${unnamed} played ${unnamed === 1 ? 'game has' : 'games have'} no name in Galaxy, so ${unnamed === 1 ? 'it was' : 'they were'} left out.`] : []),
-    ...(all.filter((x) => x.minutes > 0).length > 1 ? ['More than one person uses GOG Galaxy on this computer. Only ' + (again ? 'the one you imported before' : 'the one who played most') + ' is included.'] : []),
-    ...(before && !again ? ['These are another person’s games than the ones you imported from GOG Galaxy before.'] : []),
+    ...(chosen ? ['Only the Galaxy profile you chose is included.'] : all.filter((x) => x.minutes > 0).length > 1 ? ['More than one person uses GOG Galaxy on this computer. Only ' + (again ? 'the one you imported before' : 'the one who played most') + ' is included.'] : []),
+    ...(before && me !== again ? ['These are another person’s games than the ones you imported from GOG Galaxy before.'] : []),
   ] };
 }

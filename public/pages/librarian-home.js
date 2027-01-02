@@ -19,7 +19,7 @@ const SYMBOLS = { review: 'book', duplicates: 'square.on.square', dates: 'calend
 export function sectionNav(view, current) {
   const links = sections.map(([slug,title,ic]) => `<a data-link href="/librarian/${slug}"${slug === current ? ' aria-current="page"' : ''}>${icon(ic)}${title}</a>`).join('');
   view.insertAdjacentHTML('afterbegin', `<nav class="lr-nav" aria-label="Tidy up sections">
-    <a data-link href="/librarian">${icon('book')}Tidy up</a>
+    <a data-link href="/librarian">${icon('wrench')}Tidy up</a>
     <details><summary>Sections ${icon('chevR')}</summary><div>${links}</div></details></nav>`);
   const menu = view.querySelector('.lr-nav details');
   const summary = menu.querySelector('summary');

@@ -2009,14 +2009,16 @@ describe('Webhooks', () => {
     await t.report(acc.id, games);
     clock.set(T0 + DAY);
     await t.report(acc.id, games.map((g) => ({ ...g, playtime_minutes: 130, last_played_at: iso(T0 + DAY - HOUR) })));
-    const [d] = await sink.waitFor(1);
+    const [asked, d] = await sink.waitFor(2);
+    assert.equal(asked.method, 'GET', 'whether the webhook has a picture of its own');
     assert.equal(d.host, 'discord.com');
-    assert.equal(d.path, '/api/webhooks/123456/tokenABC');
-    assert.deepEqual(Object.keys(d.body).sort(), ['content', 'username']);
+    assert.equal(d.path, '/api/webhooks/123456/tokenABC?wait=true');
+    assert.deepEqual(d.body.allowed_mentions, { parse: [] });
     assert.equal(d.body.username, 'Vestigo');
-    assert.ok(d.body.content.length <= 2000, `Discord rejects content over 2000 chars (got ${d.body.content.length})`);
-    assert.match(d.body.content, /^Vestigo · Switch synced — 40 sessions, /);
-    assert.ok(!EMOJI.test(d.body.content), 'no emoji');
+    const [card] = d.body.embeds; const size = JSON.stringify(card).length;
+    assert.ok(size <= 6000, `Discord rejects cards over 6000 characters (got ${size})`);
+    assert.equal(card.title, 'Switch synced'); assert.match(card.description, /^40 sessions, /); assert.match(card.description, /and 25 more$/);
+    assert.ok(!EMOJI.test(card.description), 'no emoji');
 
     sink.clear();
     assert.equal((await t.api('PUT', '/settings', { webhook_url: 'https://hooks.slack.com/services/T000/B000/XXXX' })).status, 200);

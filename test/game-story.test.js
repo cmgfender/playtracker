@@ -87,6 +87,15 @@ describe('a game\'s story', () => {
     assert.equal(await story(wish), null);
     assert.equal((await h.call('GET', '/games/99999')).status, 404);
   });
+
+  test('a game from GOG has its place on GOG, in a library with more than one platform', async () => {
+    h.db.prepare("UPDATE entries SET platform = 'gog' WHERE game_id = ?").run(id.hades);
+    h.db.prepare("UPDATE entries SET platform = 'steam' WHERE game_id = ?").run(id.h3);
+    await logSession(h, id.celeste, local(2026, 3, 13, 20), 10); // (a change, so that the places are worked out again)
+    const s = await story(id.hades);
+    assert.deepEqual(s.standing.platform, { id: 'gog', rank: 1, of: 1 });
+    assert.match(chapter(s, 'stands'), /Nothing on GOG has more of your time\./);
+  });
 });
 
 describe('how long ago a game was last played', () => {

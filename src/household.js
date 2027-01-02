@@ -10,7 +10,7 @@ import { signInKeys, samePlayer, playerOf } from './services/accountmerge.js';
 import { parseAccount } from './services/sync.js';
 import { snapshot } from './services/backup.js';
 import { tx } from './db.js';
-import { HttpError } from './util.js';
+import { HttpError, prepared } from './util.js';
 import { clientAddress } from './api/routes/common.js';
 import { consoleReport, consoleAction, consoleView, detachConsoles, prepareConsoles } from './household-console.js';
 import { contributions } from './household-sharing.js';
@@ -122,7 +122,7 @@ export class Household {
   one(sql, ...args) { return this.store.prepare(sql).get(...args); }
   all(sql, ...args) { return this.store.prepare(sql).all(...args); }
   run(sql, ...args) { return this.store.prepare(sql).run(...args); }
-  member(key) { return this.one('SELECT * FROM members WHERE id=?', String(key)); }
+  member(key) { return prepared(this.store,'SELECT * FROM members WHERE id=?').get(String(key)); }
   event(m, action) { this.run('INSERT INTO events VALUES(?,?,?)', m.id, action, Date.now()); }
   /** A copy of the directory beside the original library's backups: with each of those, and when members change. */
   keepCopy() {
@@ -290,8 +290,11 @@ export class Household {
 
   device(cookies) {
     if (!this.store || !cookies[cookie]) return null;
-    const d = this.one('SELECT * FROM devices WHERE token=? AND expires>?', digest(cookies[cookie]), Date.now());
-    if (!d || !active(this.member(d.member))) return null;
+    // Reuse the statement, never a session result. The final response check
+    // must still see a lock or a paused member immediately.
+    const d = prepared(this.store, `SELECT d.* FROM devices d JOIN members m ON m.id=d.member
+      WHERE d.token=? AND d.expires>? AND m.state='active'`).get(digest(cookies[cookie]), Date.now());
+    if (!d) return null;
     if (Date.now() - d.seen >= 60000) this.run('UPDATE devices SET seen=? WHERE id=?', Date.now(), d.id);
     return d;
   }
@@ -312,7 +315,11 @@ export class Household {
       this.run('DELETE FROM devices WHERE token=?', previous);
     }
     this.run('DELETE FROM devices WHERE expires<=?', now);
-    this.run('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)', key, m.id, label, digest(secret), digest(browser), now + days*1000, now, +shared);
+    const deviceScreen = digest(browser);
+    this.run('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)', key, m.id, label, digest(secret), deviceScreen, now + days*1000, now, +shared);
+    // A locked record remembers this screen until the next unlock. Keep the
+    // other members' pairing records and this member's other browsers.
+    this.run('DELETE FROM devices WHERE member=? AND screen=? AND token IS NULL', m.id, deviceScreen);
     c.setCookie(cookie, secret, shared ? null : days);
     c.setCookie(screen, browser, days);
     return { me:visible(m), device:key, shared };
@@ -354,6 +361,8 @@ export class Household {
         const key = mcp && app.auth.mcpKey(req);
         const hash = mcp ? key && app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(key.id)?.token_hash : link ? link[1]+':'+digest(link[2]) : who?.ok && who.via==='token' &&
           app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(who.token_id)?.token_hash;
+        // (a PC whose key was ended: that library itself tells its helper so)
+        if (who?.pc && !who.ok) return { app, member:m, who, valid:() => active(this.member(m.id)) && this.librariesMatch(m,app) };
         if (!hash) continue;
         const valid = () => active(this.member(m.id)) && this.librariesMatch(m,app) &&
           !!app.db.prepare('SELECT 1 FROM api_tokens WHERE token_hash=?').get(hash);

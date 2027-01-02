@@ -250,7 +250,7 @@ describe('Vestigo web UI: layout', UI, () => {
   });
 
   test('the count on the chosen section tab reads against its own background', async () => {
-    const h = await visit('/librarian', DESKTOP);
+    const h = await visit('/library', DESKTOP);
     const same = await h.page.locator('.subnav .chip.on').first().evaluate((chip) => {
       const badge = chip.querySelector('.badge') || chip.appendChild(Object.assign(document.createElement('span'), { className: 'badge accent' }));
       badge.classList.remove('hide');

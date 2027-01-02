@@ -12,7 +12,7 @@ import { hiddenKinds } from '../../services/show.js';
 import { secretTrophies } from '../../services/secret-trophies.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail, franchisesToFind } from '../../services/franchises.js';
-import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
+import { legends, legend, developers, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
 import { costOverview, setSubscription, subscriptions } from '../../services/cost.js';
 import { inTurns } from '../../services/turns.js';
@@ -68,10 +68,17 @@ export function register(r, app, ctx) {
     if (!ys.includes(cur) && c.query.played !== 'true') ys.unshift(cur);
     return ys;
   }, { summary: 'Years that have play data, newest first, and this year', query: { played: 'true leaves this year out until it has play' } });
-  r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
+  r.get('/api/v1/achievements/overview', (c) => {
+    const limit = clamp(c.query.limit, 12, 1, 50);
+    const platform = platformParam(c.query);
+    const year = c.query.year ? Number(c.query.year) : null;
+    if (year != null && !(Number.isInteger(year) && year >= 1970 && year <= 2999)) throw new HttpError(400, 'year must be a year, as in 2026');
+    // (the last 30 days move with the clock, not only with a write: an answer stands for its day)
+    return memo(db, `ach-overview:${limit}:${platform || ''}:${year || ''}:${new Date().toDateString()}`, () => achievementOverview(db, { limit, platform, year }));
+  }, {
     summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
-    query: { limit: 'list length (default 12, max 50)' },
-    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, platforms, total, platinum, completed_at }] (one a game) }',
+    query: { limit: 'list length (default 12, max 50)', platform: 'one platform (steam, xbox, psn…); platforms still lists every one', year: 'recent is that year\'s latest unlocks (YYYY)' },
+    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, games_unlocked, completed, average (percent, over the games with an unlock), rare (under 10% of players), undated, last_30_days }, platforms: [...], years: [{ year, unlocked }], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, platforms, total, platinum, completed_at }] (one a game) }',
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
@@ -246,8 +253,8 @@ export function register(r, app, ctx) {
   r.get('/api/v1/franchises', (c) => franchiseList(db, { q: String(c.query.q || ''), limit: clamp(c.query.limit, 500, 1, 2000) }), {
     summary: 'Franchises with games of yours, most played first: the big ones curated (every main entry in release order, the ones you do not own too, in eras, with remakes, remasters and re-releases linked to the games they are versions of), the rest from IGDB and the titles',
     tag: 'stats',
-    query: { q: 'name contains', limit: 'max 2000 (default 500)' },
-    returns: '{ total, curated, known (how many curated ones there are), launch_days (games you were there for on launch day), items: [{ id, name, curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
+    query: { q: 'name contains, or one of its other names (GTA)', limit: 'max 2000 (default 500)' },
+    returns: '{ total, curated, known (how many curated ones there are), launch_days (games you were there for on launch day), items: [{ id, name, aliases: [its other names], curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
       + 'mainline: { total, owned, played, in_played, played_in, finished } | null (curated only; owned in any version, played as itself, a remake or a remaster; in_played: main games only in a collection you played, whose titles are played_in), '
       + 'next: { title, year, kind, game_id, owned, via (the version or collection you have it in), play_as: { title, year, kind } | null (a version of it you could play, when you have none), earlier (none after your latest: the closest before it) } | null, '
       + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most), '
@@ -308,6 +315,11 @@ export function register(r, app, ctx) {
       + '{ kind: series|maker|generation|trend|genre|platform|era|career, id, name, tagline?, games, played, minutes (history included), from, to (the years you played it), top (its most played game), covers: [url], '
       + 'from_day?, to_day? (an era, a generation), note?, unlocks?, unlock_games?, weekly? (an era: achievements unlocked in it, the games they are in, and its hours a week), peak?: { from, to } (the years a trend was at its height) }',
   });
+  r.get('/api/v1/legends/developers', () => developers(db), {
+    summary: 'The studios behind the games in your library, most played first', tag: 'stats',
+    returns: '{ items: [{ id, kind, name, games, played, minutes, from, to, top, covers; a well-known studio also aliases, look: [colour, colour], home, since, mainline: { total, owned, played, finished } (its best-known games), steps (a letter for each: f finished, p played, o yours, - not), pick }], '
+      + 'others: [{ id, name, aliases, look, home, main, from, to }] (well-known studios you have no game of) } (use the id for /legends/developer/:id)',
+  });
   r.get('/api/v1/legends/:kind/:id', (c) => {
     const l = legend(db, settings, c.params.kind, c.params.id);
     if (!l) throw new HttpError(404, 'No such legend');
@@ -319,7 +331,7 @@ export function register(r, app, ctx) {
       + 'chapters: [{ id, title, parts: [text | { g: game id, t: title } | { d: YYYY-MM-DD, p: day|month|year } | { b: a figure }] }], '
       + 'years: [{ year, minutes, estimated, top: { id, title, minutes } | null }] (every year from the first to the last), months (an era of three years or less, likewise), '
       + 'games: [{ id, title, cover_url, minutes, first_day, last_day, state, platforms, release_year, series }] most played first, series: [{ id, name, minutes, games }], platforms: [{ platform, minutes, games }], '
-      + 'series_detail (a series: as GET /franchises/:key), generation: { short, from_day, to_day }, peak: { from, to } (a trend), era, milestones (an era of your own: the badges earned in it) '
+      + 'series_detail (a series: as GET /franchises/:key), studio_detail (a developer or a maker: the same shape, its games as items; a well-known studio also home, since and mainline, how many of its best-known games you have played), generation: { short, from_day, to_day }, peak: { from, to } (a trend), era, milestones (an era of your own: the badges earned in it) '
       + 'and compare: { eras: [{ id, name, from, to, minutes, weekly, games, fresh (games first played in it), achievements, top }], career: { minutes, weekly } } (every era of yours by the same measures) }',
   });
   r.get('/api/v1/legends/eras', () => ({ items: listEras(settings) }), { summary: 'Your own eras, oldest first (no stats: GET /legends has those)', tag: 'stats', returns: '{ items: [{ id, name, from, to (null: still going), note }] }' });

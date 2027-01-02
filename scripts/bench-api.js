@@ -117,6 +117,28 @@ async function hit(path) {
   }).on('error', reject));
   return { ms: performance.now() - t, kb: bytes / 1024, status };
 }
+// --browse: revisit all pages after each play update. Writing a setting before each
+// route in the timing benchmark evicts answers that normally coexist.
+if (args.includes('--browse')) {
+  const rounds = [];
+  for (let round = 1; round <= 10; round++) {
+    db.exec('UPDATE play_days SET minutes = minutes WHERE rowid = (SELECT rowid FROM play_days ORDER BY day DESC LIMIT 1)');
+    for (const p of paths) {
+      const result = await hit(p);
+      if (result.status !== 200) {
+        close();
+        throw new Error(`Round ${round}: ${p} returned ${result.status}`);
+      }
+    }
+    const { rss, heapUsed } = process.memoryUsage();
+    const row = { round, reads: paths.length, rss, heapUsed };
+    console.log(row);
+    rounds.push(row);
+  }
+  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ counts, rounds }, null, 1));
+  close();
+  process.exit(0);
+}
 const rows = [];
 for (const p of paths) {
   const write = () => db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('bench_bump', ?)").run(String(++bump));

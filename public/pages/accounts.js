@@ -1,7 +1,7 @@
 import { bindAddressHints } from '../addresshint.js';
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, fieldProblem, modal, confirmBox,
-  rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
+  rerender, navigate, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
 } from '../app.js';
 import { WD, emptyState, clockWords, accountLabels } from './shared.js';
 import { exactPlaytime } from '../playtext.js';
@@ -9,6 +9,7 @@ import { exactPlaytime } from '../playtext.js';
 import { fixCall, fixSheet, reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
+import { PC_LINE, localPcAddress, windowsSetupCode } from '../pcline.js';
 
 function accountPath(a, unlink = false) {
   const path = '/accounts/' + a.id;
@@ -112,6 +113,9 @@ export const FOR = {
   onlinego: 'The board game Go',
   tachi: 'Rhythm games',
   itch: 'PC games from the itch app',
+  gog: 'PC games',
+  pcgames: 'Battle.net, EA, Ubisoft, Riot and games from no store',
+  epic: 'PC games, as your launcher counts them',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
@@ -119,7 +123,7 @@ export const FOR = {
 };
 export function pickGroups(list, linked = []) {
   const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };
-  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
+  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.replace(/^(?:An?|Your|The)\b/, (w) => w.toLowerCase()) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
   const stores = list.filter((p) => p.group === 'store');
   const own = list.filter((p) => p.group === 'server');
   const numbers = list.filter((p) => p.group === 'stats');
@@ -137,6 +141,224 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
+// ---------- GOG, Epic and every other PC game: Vestigo PC Game Tool (public/helper/windows.ps1, launchers.py on Linux) ----------
+
+const pcSource = info => info.id === 'pcgames' ? 'pcgames' : 'galaxy';
+const pcLinux = 'python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/vestigo/pc-game-tool/launchers.py"';
+const pcOption = (id, text) => `<label class="small row" style="min-height:40px;cursor:pointer"><input type="checkbox" class="check" id="pc-${id}"><span>${text}</span></label>`;
+
+/** Start with just the requested source. No private setup key until the player asks for a command. */
+function pcSheet(info, { done = rerender } = {}) {
+  const at = location.origin;
+  const loopback = localPcAddress(location.hostname);
+  const games = pcSource(info) === 'pcgames';
+  let windows = !/Linux/.test(navigator.userAgent) || /Android/.test(navigator.userAgent);
+  modal({
+    title: 'Vestigo PC Game Tool · Alpha',
+    body: `<div class="stack" style="overflow-wrap:anywhere">
+      <div class="small"><b>Set up the computer you play on.</b> ${loopback
+        ? 'This address only works here. Playing on another PC? Open Vestigo on that PC using the server’s network name or IP and port. Go to Accounts and set up this game source there.'
+        : 'Your server can stay on Linux, Unraid or another computer. Open this page on your gaming PC and choose its operating system.'}</div>
+      <div class="seg" role="group" aria-label="Gaming computer operating system"><button type="button" data-system="windows">Windows</button><button type="button" data-system="linux">Linux or Steam Deck</button></div>
+      <div class="card" style="padding:14px"><b id="pc-title"></b><div class="small muted" id="pc-data" aria-live="polite" style="margin-top:6px"></div>
+        ${pcOption('include', games ? 'Also sync GOG and Epic hours' : 'Also track other PC games')}
+        <div id="pc-timing">${pcOption('live', 'Show what I’m playing live in Vestigo')}</div>
+        <details><summary class="small link" style="cursor:pointer">More sharing options</summary>
+          <div id="pc-advanced">
+            ${pcOption('stores', 'Time Steam and Xbox games too (includes Steam ID)')}
+            ${pcOption('folders', 'Check Games folders and games Windows recognizes')}
+            <details id="pc-more"><summary class="small link" style="cursor:pointer">Add a games folder</summary>
+              <div class="field"><label for="pc-folder">Folder containing one folder per game</label><input class="input" id="pc-folder" placeholder="D:\\My games" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">Folder names can become game titles. Choose a folder just for games.</div></div>
+            </details>
+          </div>
+          ${pcOption('name', 'Use my computer’s real name in Vestigo')}
+          <div class="small muted">Otherwise you’ll see Windows PC or Linux PC with a number. Running setup again replaces this computer’s settings.</div>
+        </details>
+      </div>
+      <div class="small">Sends to <b>${esc(at)}</b>. ${location.protocol === 'http:' ? 'This connection is unencrypted. Use HTTPS or a trusted private network. ' : ''}
+        <details><summary class="link" style="cursor:pointer">What’s installed and how to stop it</summary><div id="pc-what" class="muted"></div></details>
+      </div>
+      <ol class="acc-steps" id="pc-steps" style="margin-top:14px"></ol>
+      <div class="small muted" id="pc-private"></div>
+      <button class="btn primary" id="pc-prepare">Get setup command and key</button>
+      <div id="pc-ready" hidden><div class="row wrap"><a class="btn primary" id="pc-download" download="Vestigo-PC-Game-Tool.ps1" hidden>1. Download for Windows</a><button class="btn primary" id="pc-copy">1. Copy command</button><button class="btn" id="pc-copy-key">2. Copy private key</button></div>
+        <pre class="code" id="pc-key" hidden tabindex="0" aria-label="Private setup key" style="white-space:pre-wrap;word-break:break-all"></pre>
+        <details id="pc-command" style="margin-top:10px"><summary class="link small" style="cursor:pointer">Inspect setup command</summary>
+          <pre class="code" id="pc-line" tabindex="0" aria-label="Setup command" style="white-space:pre-wrap;word-break:break-all"></pre>
+        </details>
+      </div>
+      <button type="button" class="btn" id="pc-method" hidden></button>
+      <div class="small" role="status" id="pc-wait"></div>
+    </div>`,
+    foot: '<span class="grow"></span><button class="btn" data-close>Close</button>',
+    onMount(el, close) {
+      const get = id => el.querySelector('#pc-' + id);
+      const line = get('line'), wait = get('wait'), prepare = get('prepare'), copy = get('copy');
+      const here = () => el.isConnected && !el.closest('.closing');
+      let key, copied, setup, command = false;
+      const download = get('download');
+      const downloading = () => windows && !command;
+      const show = () => {
+        for (const x of el.querySelectorAll('[data-system]')) {
+          const active = windows === (x.dataset.system === 'windows');
+          x.classList.toggle('on', active); x.setAttribute('aria-pressed', String(active));
+        }
+        const include = get('include').checked;
+        const library = !games || include, other = games || include, timing = windows && other;
+        const live = timing && get('live').checked;
+        const share = [library && 'galaxy', other && 'pcgames', live && 'live', timing && get('stores').checked && 'stores',
+          timing && get('folders').checked && 'folders', get('name').checked && 'name'].filter(Boolean).join(',');
+        get('advanced').hidden = get('timing').hidden = !timing;
+        get('title').textContent = library && other ? 'GOG, Epic and other PC games' : library ? 'GOG and Epic hours' : 'Other PC games';
+        const detail = [];
+        if (library || !windows) detail.push(windows ? 'Sends both stores’ game IDs, titles, minutes, last play and Galaxy profile number.' : 'Sends launcher names, selected games, IDs, minutes and available play dates every ten minutes.');
+        if (timing) detail.push('Checks running programs locally every 30 seconds. Sends recognized games, store, IDs and session times ' + (live ? 'while you play and when you finish.' : 'after you finish. Live sharing is off.'));
+        else detail.push('Doesn’t check running games.');
+        detail.push(windows ? 'Pause or quit from the tray.' : 'Pause from Accounts or the terminal.');
+        get('data').textContent = detail.join(' ');
+        get('what').innerHTML = (windows
+          ? 'A small app starts when you sign in to Windows. Right-click its tray icon to change sharing or pause. Program paths and the list of running apps stay on your PC.'
+          : `A scheduled script reads Heroic and Lutris${other ? ' and Prism Launcher' : ''}. Nothing stays running between checks. To pause locally, run <code>${esc(pcLinux)} --pause</code>. Replace <code>--pause</code> with <code>--resume</code> or <code>--remove</code>.`) +
+          ` No store password needed. Disconnect in Accounts to stop reports and remove the helper when it next checks in. Launcher totals can catch up after a pause. <a class="link" href="/helper/${windows ? 'windows.ps1' : 'launchers.py'}" target="_blank" rel="noopener">Read the script</a>`;
+        const file = downloading();
+        get('method').hidden = !windows;
+        get('method').textContent = file ? 'Use a command instead' : 'Use the Windows download instead';
+        prepare.textContent = file ? 'Prepare Windows download' : 'Get setup command and key';
+        get('private').textContent = file
+          ? 'The download contains no key. Keep your setup code private. It lets this PC send play to your library.'
+          : 'Keep the key private. Paste it only at the installer’s prompt.';
+        download.hidden = !file;
+        copy.hidden = file;
+        get('copy-key').textContent = file ? '2. Copy private setup code' : '2. Copy private key';
+        get('command').hidden = file;
+        get('steps').innerHTML = file
+          ? '<li>Download the setup script on your gaming PC. Right-click it and choose <b>Run with PowerShell</b>.</li><li>Copy your setup code here and paste it at the private prompt.</li><li>Check the server address and sharing choices, then confirm the installation.</li>'
+          : windows
+          ? '<li>On your gaming PC, open <b>Windows PowerShell</b> from Start.</li><li>Copy the command below, paste it there and press Enter.</li>'
+          : '<li>Open a terminal on your gaming PC. On Steam Deck, use <b>Konsole</b> in Desktop Mode.</li><li>Copy the command below, paste it there and press Enter.</li>';
+        if (!file) get('steps').insertAdjacentHTML('beforeend', '<li>Check the address in the terminal. Paste your key at the prompt. It stays hidden.</li>');
+        if (key) {
+          const folder = timing ? get('folder').value.trim() : '';
+          download.href = '/helper/windows.ps1?v=' + key.sums.windows;
+          setup = file ? windowsSetupCode({ at, key: key.token, sums: key.sums, share, folder }) : key.token;
+          line.textContent = file ? '' : PC_LINE[windows ? 'windows' : 'linux']({ at, key: windows ? 'prompt' : '--prompt', sums: key.sums, share, folder });
+          wait.textContent = copied && copied !== (file ? setup : line.textContent)
+            ? file ? 'Your choices changed. Copy a fresh setup code before installing.' : 'Your choices changed. Copy the updated command before you run it.'
+            : 'Waiting for this PC to send its first report…';
+        }
+      };
+      for (const b of el.querySelectorAll('[data-system]')) b.addEventListener('click', () => { windows = b.dataset.system === 'windows'; show(); });
+      get('method').addEventListener('click', () => { command = !command; show(); });
+      el.addEventListener('input', show);
+      show();
+      async function copyText(text, secret) {
+        const field = secret ? get('key') : line;
+        let ok = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+        if (!ok) {
+          if (secret) { field.textContent = text; field.hidden = false; }
+          else get('command').open = true;
+          field.focus(); getSelection().selectAllChildren(field);
+          try { ok = document.execCommand('copy'); } catch { /* selected for manual copy */ }
+          if (ok) {
+            getSelection().removeAllRanges();
+            if (secret) { field.textContent = ''; field.hidden = true; }
+            else get('command').open = false;
+          }
+        }
+        if (!secret || downloading()) { copied = text; show(); }
+        toast(ok ? (secret ? 'Copied · paste at the private prompt' : 'Copied command · paste in your terminal') : 'Press Ctrl+C to copy the selected text');
+      }
+      copy.addEventListener('click', () => copyText(line.textContent, false));
+      get('copy-key').addEventListener('click', () => copyText(setup, true));
+      get('key').addEventListener('blur', () => { get('key').textContent = ''; get('key').hidden = true; });
+      prepare.addEventListener('click', async () => {
+        prepare.disabled = true;
+        try { key = await api('/galaxy/keys', { method: 'POST', body: {} }); }
+        catch (e) { wait.textContent = e.message; prepare.disabled = false; return; }
+        prepare.hidden = true; get('ready').hidden = false; show(); (downloading() ? download : copy).focus();
+        while (here()) {
+          await new Promise((r) => setTimeout(r, 2500));
+          if (!here()) return;
+          let now; try { now = await api('/galaxy'); } catch { continue; }
+          if (!here()) return;
+          const pc = now.pcs.find((x) => x.id === key.id);
+          if (!pc) { wait.textContent = 'This setup was turned off. Close this window and start again.'; return; }
+          if (!pc.last_used_at) continue;
+          close(); toast('Your PC is connected'); done(); return;
+        }
+      });
+    },
+  });
+}
+
+/** Connect GOG or Epic. A PC that already sends for the other one needs nothing more. */
+function connectByPc(info, linked) {
+  const there = linked.find((a) => a.platform === info.id);
+  if (there) { accountModal([info], there, there.name); return; }
+  modal({
+    title: `Connect ${esc(info.label)}`,
+    body: `<div class="stack"><p class="small" style="margin:0"><span class="badge accent">Alpha</span> <b>Vestigo PC Game Tool</b><br>Check your first few sessions for missed games or incorrect times.</p>
+      <p class="small" style="margin:0">${esc(info.about)}</p>
+      <p class="small" style="margin:0">${esc(info.notes)}</p>
+      <p class="small muted" style="margin:0">You need ${esc(info.need)}. It takes about ${info.minutes} minutes.</p>
+      <button type="button" class="btn" id="pc-file">Import a file instead · no installation</button>
+      <p class="small" id="pc-problem" role="alert" style="margin:0;color:var(--bad)"></p>
+      <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${capabilityTable(info)}</details></div>`,
+    foot: '<button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn primary" id="pc-go">Continue</button>',
+    onMount(el, close) {
+      el.querySelector('#pc-file').addEventListener('click', () => { close(); navigate('/settings#import'); });
+      el.querySelector('#pc-go').addEventListener('click', async (ev) => {
+        const b = ev.currentTarget; b.disabled = true;
+        try {
+          await api('/accounts', { method: 'POST', body: { platform: info.id, name: info.label, config: {} } });
+          const { pcs } = await api('/galaxy');
+          close(); rerender();
+          if (pcs.some((x) => x.last_used_at && !x.paused && (!x.share || x.share.includes(pcSource(info))))) toast(`${info.label} is connected. Your PC sends its games within ten minutes.`);
+          else pcSheet(info);
+        } catch (e) { b.disabled = false; el.querySelector('#pc-problem').textContent = e.message; }
+      });
+    },
+  });
+}
+
+/** The PCs that send, in the account's own sheet: each can be disconnected, and another added. */
+async function listPcs(at, info, close) {
+  let now; try { now = await api('/galaxy'); } catch { at.textContent = 'The list of your PCs could not be read.'; return; }
+  const pcs = now.pcs.filter((x) => x.last_used_at);
+  const more = Object.entries(now.not_connected).map(([p, n]) => `<p class="small muted" style="margin:0">Your PC also has ${plural(n, `${esc(plat(p).label)} game`)}. To count ${n === 1 ? 'it' : 'them'} too, connect ${esc(plat(p).label)} under Accounts.</p>`).join('');
+  const labels = { galaxy: 'GOG and Epic', pcgames: 'Other PC games', live: 'Live play', stores: 'Steam and Xbox', folders: 'Games folders', custom: 'Extra folder', name: 'PC name' };
+  at.innerHTML = `<div class="small"><b>Vestigo PC Game Tool</b> <span class="badge">Alpha</span></div>
+    ${pcs.map((x) => `<div class="card" style="padding:12px;overflow-wrap:anywhere">
+      <b>${esc(x.name)} · #${x.id}</b><div class="small muted">${x.paused ? 'Paused in Vestigo · ' : ''}Last report ${ago(x.last_used_at)}</div>
+      <div class="small">${x.share ? x.share.map(f => esc(labels[f])).join(' · ') : 'Set up again for sharing controls'}</div>
+      <div class="row wrap" style="margin-top:10px">
+        ${x.share ? `<button type="button" class="btn sm" data-pc-pause="${x.id}">${x.paused ? 'Resume reports' : 'Pause reports'}</button>` : ''}
+        <button type="button" class="btn sm ghost danger" data-pc-off="${x.id}">Disconnect</button>
+      </div>
+    </div>`).join('')}
+    ${pcs.length ? `<div class="small muted">Pausing blocks new reports here immediately. The PC learns at its next check. Launcher totals can catch up after you resume. A local pause always wins.</div>
+      <details><summary class="small link" style="cursor:pointer">Change what’s shared or pause locally</summary>
+        <p class="small">On Windows, right-click the Vestigo tray icon and open Sharing settings or choose Pause tracking.</p>
+        <p class="small" style="overflow-wrap:anywhere">On Linux or Steam Deck, run <code>${esc(pcLinux)} --pause</code>. Replace the last option with <code>--resume</code>, <code>--share=galaxy</code> (GOG and Epic), <code>--share=pcgames</code> (other games), <code>--share=galaxy,pcgames</code> (both) or <code>--remove</code>.</p>
+      </details>` : ''}
+    <div><button type="button" class="btn sm" id="pc-add">${pcs.length ? 'Add another PC' : 'Set up your PC'}</button></div>${more}`;
+  for (const b of at.querySelectorAll('[data-pc-pause]')) b.addEventListener('click', async () => {
+    const pc = pcs.find(x => String(x.id) === b.dataset.pcPause);
+    b.disabled = true;
+    try {
+      await api(`/galaxy/pcs/${pc.id}/pause`, { method: 'POST', body: { paused: !pc.paused } });
+      toast(pc.paused ? 'Ready to receive reports' : 'Reports paused for this PC');
+      await listPcs(at, info, close);
+    } catch (e) { b.disabled = false; fail(e); }
+  });
+  at.querySelector('#pc-add').addEventListener('click', () => { close(); pcSheet(info); });
+  for (const b of at.querySelectorAll('[data-pc-off]')) b.addEventListener('click', async () => {
+    if (!(await confirmBox('Stop reports from this PC for every linked store? Saved play stays in your library. The helper removes itself on its next check. If paused locally, resume it first.', { title: 'Disconnect this PC?', ok: 'Disconnect', danger: true }))) return;
+    b.disabled = true;
+    try { await api(`/tokens/${b.dataset.pcOff}`, { method: 'DELETE' }); toast('Disconnected. Vestigo PC Game Tool removes itself on its next check.'); await listPcs(at, info, close); } catch (e) { b.disabled = false; fail(e); }
+  });
+}
+
 /** `only`: the one service to connect, asked for by name (/accounts?add=steam), so there is no list to choose from. */
 export async function accountModal(platforms, existing = null, label = existing?.name, linked = [], only = null) {
   // the app's sample library has no services to sign in to: say where to do it, not an empty list
@@ -150,6 +372,7 @@ export async function accountModal(platforms, existing = null, label = existing?
   const inApp = Boolean(window.vestigoApp);
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
+    if (info.helper && !existing) return connectByPc(info, linked);
     const connect = info.group === 'stats' ? 'Connect' : 'Connect & import';
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
     // (a key says new-password: browsers ignore "off" there, fill in your password for this site, and Save would put it over the key)
@@ -169,7 +392,7 @@ export async function accountModal(platforms, existing = null, label = existing?
             : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false">`}
           ${f.type === 'password' && a.config[f.key] ? `<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it${info.fields.some((x) => x.key === 'url') ? ', or type it again if you change the address' : ''}.</div>` : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : (inApp && f.app_help) || f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>${f.more && f.more !== all[i + 1]?.more ? '</div></details>' : ''}`).join('')}
-        ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
+        ${info.helper ? '<div id="acc-pcs" class="stack small" aria-live="polite"></div>' : info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" switch id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}
         <div id="acc-test-r" class="small"></div>
@@ -184,6 +407,7 @@ export async function accountModal(platforms, existing = null, label = existing?
       onMount(el, close) {
         bindScheduleFields(el, 'a_');
         bindAddressHints(el, info.label);
+        if (info.helper) listPcs(el.querySelector('#acc-pcs'), info, close);
         // the sign-in page opens in a new tab; the window is opened before the request so it is not blocked
         for (const b of el.querySelectorAll('[data-sign-in]')) b.addEventListener('click', async () => {
           const w = window.open('about:blank', '_blank');
@@ -384,8 +608,8 @@ export async function accountModal(platforms, existing = null, label = existing?
   modal({
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like, also two or more of the same service.</p>
-      <div class="plat-pick">${pickGroups(platforms.filter((p) => !p.push), linked)}</div>
-      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Something else? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Something else? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
+      <div class="plat-pick">${pickGroups(platforms.filter((p) => !p.push || p.helper), linked)}</div>
+      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Something else? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push && !p.helper).map((p) => `<p class="small muted" style="margin:14px 0 0">Something else? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
 }
@@ -468,7 +692,7 @@ export async function accounts(view, stale) {
   const mixed = scheduled.length && scheduled.length < accs.length;
   const checks = pausedWords(scheduled) || clockWords(scheduleWords(state.settings?.schedule_label));
   const schedule = accs.length && !scheduled.length
-    ? (accs.length === 1 ? 'Your tracker sends reports here.' : 'Your trackers send reports here.') + ' There’s no scheduled import.'
+    ? accs.every((a) => a.helper) ? 'Your PC sends your hours here every ten minutes while it is on.' : (accs.length === 1 ? 'Your tracker sends reports here.' : 'Your trackers send reports here.') + ' There’s no scheduled import.'
     : `${!accs.length ? 'After you connect · ' : ''}${esc(mixed ? checks.replace('Checks every account','Checks linked platforms') : checks)}${mixed ? ' · Trackers send their own reports' : ''} · <a href="/settings#schedule" data-link class="link">Change schedule</a>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Accounts</h1><p>${schedule}</p></div>
@@ -481,7 +705,7 @@ export async function accounts(view, stale) {
     ${twice.map((g) => `<div class="card row wrap acc-twice" style="margin-bottom:14px"><div class="grow"><b>${esc(plat(g.platform).label)} account connected ${g.twins.length === 1 ? 'twice' : `${g.twins.length + 1} times`}</b><div class="small">${[g.keep, ...g.twins].map((id) => `“${esc(labels.get(id))}”`).join(' and ')} are the same account, so its hours count more than once.</div></div><button class="btn primary" data-join="${g.keep}">Join them…</button></div>`).join('')}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div>${a.profile && !a.name.includes(a.profile.name) && accs.some((x) => x.platform === a.platform && x.id !== a.id) ? `<div class="small muted">Signed in as ${esc(a.profile.name)}</div>` : ''}</div>
+        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.helper ? 'From your PC' : a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div>${a.profile && !a.name.includes(a.profile.name) && accs.some((x) => x.platform === a.platform && x.id !== a.id) ? `<div class="small muted">Signed in as ${esc(a.profile.name)}</div>` : ''}</div>
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}
@@ -493,14 +717,15 @@ export async function accounts(view, stale) {
         const said = a.sign_in?.problem && a.last_error;
         return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
       })()}
-      ${a.push && !a.enabled ? '<p class="small muted">Reports are paused. Choose Resume, then send the latest totals from your tracker. Reports sent while paused aren’t saved.</p>' : ''}
+      ${a.helper && a.enabled && !a.last_sync_at ? `<div class="small row wrap" style="gap:8px"><span class="grow">Nothing has come from your PC yet.</span><button class="btn sm primary" data-pc="${esc(a.platform)}">Set up your PC</button></div>` : ''}
+      ${a.helper && !a.enabled ? '<p class="small muted">Paused. Choose Resume, and your PC brings the latest hours within ten minutes.</p>' : a.push && !a.enabled ? '<p class="small muted">Reports are paused. Choose Resume, then send the latest totals from your tracker. Reports sent while paused aren’t saved.</p>' : ''}
       ${a.enabled && a.history_model && !statsOnly(a) ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.enabled && !a.push && a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.enabled && a.achievements_private ? '<div class="small" style="color:var(--warn)">Steam keeps your achievements private. In Steam, open Edit Profile, then Privacy Settings, and set “Game details” to Public. They are read at the next sync.</div>' : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
-      ${statsOnly(a) ? `<p class="small muted">${a.last_sync_at ? `Read ${ago(a.last_sync_at)}${a.next_sync_at && a.enabled ? `, next ${ago(a.next_sync_at)}` : ''}. ` : ''}Its numbers are on the game’s page and its series page. It adds no hours.</p>` : `<div class="meta"><div><b>${(a.title_count ?? a.games ?? 0).toLocaleString()}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>`}
+      ${statsOnly(a) ? `<p class="small muted">${a.last_sync_at ? `Read ${ago(a.last_sync_at)}${a.next_sync_at && a.enabled ? `, next ${ago(a.next_sync_at)}` : ''}. ` : ''}Its numbers are on the game’s page and its series page. It adds no hours.</p>` : `<div class="meta"><div><b>${(a.title_count ?? a.games ?? 0).toLocaleString()}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.helper ? 'PC looked' : a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>`}
       ${a.hidden_games || a.excluded_minutes ? `<p class="small muted">${[a.hidden_games && plural(a.hidden_games,'hidden game'), a.excluded_minutes && `${fmtMin(a.excluded_minutes,{precise:true})} excluded from totals`].filter(Boolean).join(' · ')}</p>` : ''}
-      ${a.push && a.enabled ? '<div class="small muted">Pause stops incoming reports and live updates. Your saved games stay.</div>' : ''}
+      ${a.push && !a.helper && a.enabled ? '<div class="small muted">Pause stops incoming reports and live updates. Your saved games stay.</div>' : ''}
       <div class="row wrap acct-acts">
         ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}<span class="lbl" data-idle="Sync now">${a.syncing ? 'Syncing…' : 'Sync now'}</span></button>`}
         <button class="btn sm ghost" data-edit="${a.id}">${icon('edit')}Edit</button>
@@ -508,6 +733,7 @@ export async function accounts(view, stale) {
         ${statsOnly(a) ? '' : `<a class="btn sm ghost" href="/library?account_id=${a.id}&amp;played=" data-link>${icon('library')}Games</a>`}
       </div></div>`).join('')}</div>`
     : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox, PlayStation, Nintendo or another service you play on. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
+    <a href="/settings#import-gog" data-link class="btn" style="margin-top:16px">${icon('upload')}Import GOG games from a file</a>
     <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted plat-how">and how ${BRAND.name} uses it</span></summary>
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model && p.group !== 'stats' ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
@@ -531,7 +757,7 @@ export async function accounts(view, stale) {
   const add = new URLSearchParams(location.search).get('add');
   if (add) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs, add); }
   view.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-sync],[data-edit],[data-toggle],[data-join]');
+    const b = e.target.closest('[data-sync],[data-edit],[data-toggle],[data-join],[data-pc]');
     if (!b) return;
     if (b.dataset.join) return joinSheet(twice.find((g) => g.keep === Number(b.dataset.join)), labels);
     try {
@@ -551,6 +777,7 @@ export async function accounts(view, stale) {
           throw err;
         }
       }
+      if (b.dataset.pc) { pcSheet(platforms.find((p) => p.id === b.dataset.pc)); return; }
       if (b.dataset.edit) accountModal(platforms, accs.find((a) => a.id === Number(b.dataset.edit)), labels.get(Number(b.dataset.edit)));
       if (b.dataset.toggle) {
         const a = accs.find((x) => x.id === Number(b.dataset.toggle));

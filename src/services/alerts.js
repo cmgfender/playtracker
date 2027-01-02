@@ -8,6 +8,7 @@ import { finishes } from './achoverview.js';
 import { milestones } from './milestones.js';
 import { dataVersion, dayKey } from './stats.js';
 import { destination, sendAlerts } from './webhook.js';
+import { coversFrom } from './chatcards.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -94,7 +95,7 @@ export class Alerts {
       const fresh = newsSince(this.db, state.since, now).filter((x) => !names(x).some((k) => told.has(k)));
       const send = fresh.filter((x) => s[SETTING[x.type]]);
       if (send.length) {
-        await this.send(to, send.map(({ key: _key, also: _also, ...x }) => x), alertText(send));
+        await this.send(to, send.map(({ key: _key, also: _also, ...x }) => x), alertText(send), coversFrom(this.db));
         this.log?.info(`${send.length} alert${send.length === 1 ? '' : 's'} sent`);
       }
       // (a kind turned off is told all the same: turning it on later doesn't send last week's)

@@ -58,6 +58,14 @@ test('the sittings between an add-on\'s first and last unlock are its hours; the
   assert.equal((await t.game(g.id)).minutes, before, 'no total changes');
 });
 
+test('a sitting inside a longer one does not cut the add-on short', async () => {
+  // one long stretch of 10 hours with an unlock late in it, a short sitting inside it with one of its own, and a third later inside it that earned nothing
+  const g = await world('Exp Inside A Longer One', [[10, 600], [10 + 1 / 24, 30], [10 + 5 / 24, 40]], [['001', 10, 400], ['001', 10 + 1 / 24, 5]]);
+  const held = gameExpansions(t.db, g.id);
+  assert.equal(held.length, 1);
+  assert.deepEqual([held[0].minutes, held[0].sessions], [600 + 30 + 40, 3]);
+});
+
 test('a sitting that earns both goes to the group most of its unlocks are of; one between the two goes to the nearer', async () => {
   // day 10: two of the game's and one of the add-on's -> the game; day 11 and 13: the add-on; day 12 earns nothing
   const g = await world('Exp Mixed', [[10, 60], [11, 60], [12, 30], [13, 60], [13.5, 40], [14, 50]],

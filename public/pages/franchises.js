@@ -4,7 +4,7 @@
 // you don't own too) grouped into the series' eras, the remakes, remasters and re-releases linked to
 // the games they are versions of, what to play next, the order you played them in, and - where the
 // story is told out of order - the story order.
-import { esc, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc, modal } from '../app.js';
+import { esc, searchText, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc, modal } from '../app.js';
 import { arrow, emptyState, mainGamesWords } from './shared.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
@@ -19,7 +19,7 @@ const STATE = {
 };
 const MON = { year: 'numeric', month: 'short' };
 const years = (a, b) => (a && b && a !== b ? `${a}–${b}` : a || b || '');
-const played = (f) => years(f.first_day?.slice(0, 4), f.last_day?.slice(0, 4));
+const played = (f) => years(f.first_day?.slice(0, 4) ?? f.from, f.last_day?.slice(0, 4) ?? f.to);
 
 /** A series' colours as CSS variables: the big ones have their own, the rest take theirs from their name. */
 export function lookVars(f) {
@@ -63,7 +63,7 @@ function face(it, f) {
  */
 export function seriesTile(it, f, { label = null, numeral = null, bare = false, more = '' } = {}) {
   const g = it.game;
-  const through = it.via ? f.items.find((x) => x.key === it.via.key)?.game : null;
+  const through = it.via ? f.items.find((x) => x.key === it.via.key)?.game || it.via : null;
   const src = g?.cover_url || through?.cover_url;
   const id = g?.id ?? it.via?.game_id ?? null;
   const name = nameIn(it.title, f);
@@ -87,15 +87,15 @@ const FIRST_WORD = { carry_on: 'Carry on', yours: 'Already yours', newest: 'The 
 const STEP = { f: 's-finished', p: 's-played', o: 's-owned', '-': 's-missing' };
 
 /** A series in the list: its colours and covers, your time in it, a step for each main game, and what its page suggests first. */
-function card(f) {
+export function seriesCard(f, { href = `/legend/series/${encodeURIComponent(f.id)}`, noun = 'main game' } = {}) {
   const m = f.mainline; const p = f.pick;
-  const say = p?.why === 'finish' ? 'Every main game played' : p && `${p.why === 'line' ? `Next in ${esc(p.line)}` : FIRST_WORD[p.why] || 'Next'}: <b>${esc(shortTitle(p.title, f.name))}</b>`;
+  const say = p?.why === 'finish' ? (m?.played >= m?.total ? `Every ${noun} played` : '') : p && `${p.why === 'line' ? `Next in ${esc(p.line)}` : FIRST_WORD[p.why] || 'Next'}: <b>${esc(shortTitle(p.title, f.name))}</b>`;
   // (nothing to show behind it: on a phone the card is only as tall as its words)
   const plain = !f.covers.length && !f.launch_days;
-  return `<a class="fr-card sl-card${plain ? ' plain' : ''}" style="${lookVars(f)}" href="/legend/series/${encodeURIComponent(f.id)}" data-link>
+  return `<a class="fr-card sl-card${plain ? ' plain' : ''}" style="${lookVars(f)}" href="${href}" data-link>
     <span class="sl-art" aria-hidden="true">${f.covers.slice(0, 3).reverse().map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="remove">`).join('')}</span>
     <span class="ttl">${esc(f.name)}</span>
-    <span class="sl-n">${f.minutes ? `<b>${fmtMin(f.minutes, { short: f.minutes >= 600 })}</b> · ` : ''}${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · <span class="nowrap">${played(f)}</span>` : ''}</span>
+    <span class="sl-n">${f.minutes ? `<b>${fmtMin(f.minutes, { short: f.minutes >= 600 })}</b> · ` : ''}${(m && mainGamesWords(m, f.played, noun)) || plural(f.games, 'game')}${played(f) ? ` · <span class="nowrap">${played(f)}</span>` : ''}</span>
     ${f.launch_days ? `<span class="sl-star"><span>${icon('star', 'ic-inline')}</span> ${f.launch_days} on launch day</span>` : ''}
     ${f.steps?.length > 1 ? `<span class="sp-steps" aria-hidden="true">${[...f.steps].map((c) => `<i class="${STEP[c]}"></i>`).join('')}</span>` : ''}
     ${say ? `<span class="sl-next">${say}</span>` : ''}</a>`;
@@ -115,14 +115,11 @@ const SORTS = [
 ];
 
 const FIRST = 36;
-// "pokemon" finds Pokémon
-const plain = (t) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export async function franchises(view, stale) {
   const r = await api('/franchises');
   if (stale()) return;
-  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
-    <div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out${r.launch_days ? `. You were there on launch day for <b class="sl-day">${plural(r.launch_days, 'game')}</b>` : ''}` : 'The series your games belong to'}</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out${r.launch_days ? `. You were there on launch day for <b class="sl-day">${plural(r.launch_days, 'game')}</b>` : ''}` : 'The series your games belong to'}</p></div></div>
     <div id="fr-host"></div>`;
   const host = view.querySelector('#fr-host');
   if (!r.total) {
@@ -142,7 +139,7 @@ export async function franchises(view, stale) {
     history.replaceState(history.state, '', u);
   };
   // (a search looks through them too, by their other names as well: "biohazard")
-  const found = () => { const want = plain(st.q.trim()); return (others || []).filter((f) => !want || [f.name, ...f.aliases].some((n) => plain(n).includes(want))); };
+  const found = () => { const want = searchText(st.q); return (others || []).filter((f) => !want || [f.name, ...f.aliases].some((n) => searchText(n).includes(want))); };
   const wanted = () => st.only !== 'other' && (st.others || !!st.q.trim());
   const fetchOthers = async () => {
     if (others || asking || !wanted() || !(r.known > r.curated)) return;
@@ -151,13 +148,13 @@ export async function franchises(view, stale) {
     if (!stale()) paint();
   };
   const paint = () => {
-    const want = plain(st.q.trim());
-    const list = r.items.filter((f) => (!want || plain(f.name).includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
+    const want = searchText(st.q);
+    const list = r.items.filter((f) => (!want || [f.name, ...f.aliases].some((n) => searchText(n).includes(want))) && (!st.only || (st.only === 'curated') === f.curated));
     const by = SORTS.find((x) => x[0] === st.sort)[2];
     if (by) list.sort(by);
     // a big library has hundreds of series (a 75,000px page on a phone): the most played first, the rest on request
     const some = st.all || list.length <= FIRST + 6 ? list : list.slice(0, FIRST);
-    host.querySelector('#fr-list').innerHTML = list.length ? some.map(card).join('') : `<p class="muted">${want && others && found().length ? 'None of your series match.' : want && asking ? 'Looking further\u2026' : 'No series match.'}</p>`;
+    host.querySelector('#fr-list').innerHTML = list.length ? some.map((f) => seriesCard(f)).join('') : `<p class="muted">${want && others && found().length ? 'None of your series match.' : want && asking ? 'Looking further\u2026' : 'No series match.'}</p>`;
     host.querySelector('#fr-more').innerHTML = some.length < list.length ? `<button class="btn" data-all>Show all ${list.length.toLocaleString()} series</button>` : '';
     const more = wanted() ? found() : [];
     const few = st.others !== 'all' && more.length > FIRST + 6;
@@ -215,7 +212,7 @@ function versionsLine(it) {
   return out.length ? `<div class="fr-versions">${out.join(' · ')}</div>` : '';
 }
 
-function item(it, i, { showYear = true } = {}) {
+function item(it, i, { showYear = true, studio = false } = {}) {
   const g = it.game;
   const [label, cls] = it.via ? [viaLabel(it), (STATE[it.state] || STATE.missing)[1]] : STATE[it.state] || STATE.missing;
   const thumb = g?.cover_url ? `<img class="fr-thumb" ${imgSrc(g.cover_url)} alt="" loading="lazy" data-ph="fr-thumb ph" data-h="${coverHue(it.title)}" data-mono="${esc(monogram(it.title))}" data-fail="vg">`
@@ -226,7 +223,7 @@ function item(it, i, { showYear = true } = {}) {
   return `<li class="fr-item s-${it.state}${it.kind !== 'main' ? ` k-${it.kind}` : ''}">
     <span class="fr-year">${showYear ? it.year ?? '' : `${i + 1}`}</span>${thumb}
     <div class="grow" style="min-width:0">
-      <div class="row wrap" style="gap:6px">${title}${KIND[it.kind] ? `<span class="badge">${KIND[it.kind]}</span>` : ''}${it.play ? `<span class="badge">${PLAY[it.play]}</span>` : ''}${addons}</div>
+      <div class="row wrap" style="gap:6px">${title}${KIND[it.kind] && !(studio && it.kind === 'other') ? `<span class="badge">${KIND[it.kind]}</span>` : ''}${it.play ? `<span class="badge">${PLAY[it.play]}</span>` : ''}${addons}</div>
       <div class="sub">${g?.platforms?.length ? `${g.platforms.map(platDot).join('')} ` : ''}${g?.first_day ? `played ${years(fmtDate(new Date(`${g.first_day}T12:00`).getTime(), MON), g.last_day && g.last_day.slice(0, 7) !== g.first_day.slice(0, 7) ? fmtDate(new Date(`${g.last_day}T12:00`).getTime(), MON) : '')}` : ''}${!showYear && it.year ? `${g?.first_day ? ' · ' : ''}released ${it.year}` : ''}${it.note ? `${g?.first_day ? ' · ' : ''}${esc(it.note)}` : ''}</div>
       ${versionsLine(it)}
     </div>
@@ -296,7 +293,7 @@ export function franchiseBody(view, f) {
   if (q.get('line') != null && lineOf(Number(q.get('line')))) st.line = Number(q.get('line'));
   view.innerHTML = `<section class="card sp-games"><div class="card-h"><h2 id="fr-title"></h2>
       <div class="row wrap" style="gap:8px">${orders.length > 1 ? `<div class="seg" aria-label="Order">${orders.map(([k, n]) => `<button data-order="${k}">${n}</button>`).join('')}</div>` : ''}
-        ${f.curated ? '<div class="seg" aria-label="Which games"><button data-main="0">Everything</button><button data-main="1">Main games</button></div>' : ''}
+        ${f.studio ? (f.curated && f.items.some((it) => !it.curated) ? '<div class="seg" aria-label="Which games"><button data-main="0">Everything</button><button data-main="1">Best known</button></div>' : '') : f.curated ? '<div class="seg" aria-label="Which games"><button data-main="0">Everything</button><button data-main="1">Main games</button></div>' : ''}
         <div class="seg" aria-label="Show as"><button data-view="covers">Covers</button><button data-view="list">List</button></div></div></div>
       ${lines.length ? `<div class="sp-chips" aria-label="Lines of the series">${lines.map((l) => `<button type="button" class="fr-line" data-line="${l.index}" title="${esc(l.note)}"><span class="nm">${esc(l.name)}</span> <span class="yr">${l.played} of ${l.total}</span><span class="sr-only"> played: show only its games</span></button>`).join('')}</div>` : ''}
       <div id="fr-note"></div><div id="fr-items-w"></div></section>`;
@@ -310,7 +307,7 @@ export function franchiseBody(view, f) {
     return `<ol class="sp-wall">${shown.map((it) => {
       const vs = fold ? versionsOf(it) : [];
       const more = vs.length ? `<button type="button" class="sp-more" data-versions="${esc(it.key)}">+${plural(vs.length, 'version')}<span class="sr-only"> of ${esc(it.title)}</span></button>` : '';
-      return `<li>${seriesTile(it, f, { more })}${it.kind !== 'main' && KIND[it.kind] && !more ? `<span class="sp-kind">${(it.play ? PLAY[it.play] : KIND[it.kind]).replace('-', '\u2011')}</span>` : ''}</li>`;
+      return `<li>${seriesTile(it, f, { more })}${it.kind !== 'main' && KIND[it.kind] && !more && !(f.studio && it.kind === 'other') ? `<span class="sp-kind">${(it.play ? PLAY[it.play] : KIND[it.kind]).replace('-', '\u2011')}</span>` : ''}</li>`;
     }).join('')}</ol>`;
   };
   const paint = () => {
@@ -318,7 +315,7 @@ export function franchiseBody(view, f) {
     if (st.order === 'story' && f.story) list = f.story.map((k) => byKey.get(k)).filter(Boolean);
     if (st.order === 'yours') list = order.games.map((g) => byKey.get(g.key)).filter(Boolean); // (by its place: one game can hold two releases)
     if (st.order === 'hours') list = f.items.filter((it) => it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes);
-    if (st.main) list = list.filter((it) => it.kind === 'main');
+    if (st.main) list = list.filter((it) => (f.studio ? it.curated : it.kind === 'main'));
     // one line of the series (Black Ops): its games, and what you have of each
     const ln = st.line != null ? lineOf(st.line) : null;
     if (ln) { const keys = new Set(ln.keys || []); list = list.filter((it) => keys.has(it.key)); }
@@ -334,14 +331,14 @@ export function franchiseBody(view, f) {
       html = `<ol class="fr-list" id="fr-items">${list.map((it, i) => {
         const head = byEra && it.era != null && it.era !== era ? `<li class="fr-era-h" id="fr-era-${it.era}">${eraHead(f.eras[it.era])}</li>` : '';
         if (byEra && it.era != null) era = it.era;
-        return head + item(it, i, { showYear: st.order === 'release' });
+        return head + item(it, i, { showYear: st.order === 'release', studio: !!f.studio });
       }).join('')}</ol>`;
     } else if (byEra) {
       html = [...f.eras.map((x) => [x, list.filter((it) => it.era === x.index)]), [null, list.filter((it) => it.era == null)]].filter(([, l]) => l.length)
         .map(([x, l]) => `<div class="sp-era">${x ? `<div class="fr-era-h${f.your_era?.index === x.index ? ' mine' : ''}" id="fr-era-${x.index}">${eraHead(x)}</div>` : ''}${wall(l, true)}</div>`).join('');
     } else html = wall(list, st.order === 'release' && !ln);
     view.querySelector('#fr-items-w').innerHTML = html;
-    view.querySelector('#fr-title').textContent = HEAD[st.order];
+    view.querySelector('#fr-title').textContent = f.studio && st.order === 'release' ? 'Its games, as they came out' : HEAD[st.order];
     view.querySelector('#fr-note').innerHTML = (ln ? `<p class="small fr-line-on"><b>${esc(ln.name)}</b> only: ${esc(ln.note)}. <button type="button" class="btn ghost sm" data-line-off>Show everything</button></p>` : '') + (st.order === 'yours' && order.pairs ? `<p class="small muted">${order.in_release_order === order.pairs ? 'You played them in the order they came out.' : `${order.in_release_order} of ${order.pairs} times, the next one you started came out after the one before.`}</p>`
       : st.order === 'story' ? '<p class="small muted">The order the story takes place in, which is not the order the games came out.</p>' : '');
     const on = (sel, is) => view.querySelectorAll(sel).forEach((b) => { const x = is(b.dataset); b.classList.toggle('on', x); if (b.dataset.line != null) b.setAttribute('aria-pressed', String(x)); }); // (a .seg's own are told as choices: app.js)

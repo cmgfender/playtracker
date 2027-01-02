@@ -12,6 +12,7 @@ import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
 import { assumedSql } from '../../services/assumed.js';
+import { normalizeTitle } from '../../services/titles.js';
 import { accountLabelSql } from '../../services/accountnames.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
@@ -63,7 +64,7 @@ export function publicAccount(a, sync) {
     schedule: a.schedule, schedule_label: describeSchedule(sync.scheduleFor(a)),
     last_sync_at: a.last_sync_at, next_sync_at: waiting ? null : a.next_sync_at,
     last_status: waiting ? 'waiting' : a.last_status, last_error: waiting ? null : a.last_error,
-    syncing: sync.isRunning(a.id), push: !!p?.push, created_at: a.created_at,
+    syncing: sync.isRunning(a.id), push: !!p?.push, ...(p?.helper ? { helper: p.helper } : {}), created_at: a.created_at,
     games: a.games ?? undefined, minutes: a.minutes ?? undefined,
     presence: p?.presence || p?.push ? { enabled: sync.presenceEnabled(a), interval_sec: p.profile?.presence?.interval_sec || null, ...(sync.presenceInfo(a.id) || {}) } : null,
     api_usage_hour: sync.usage(a.id),
@@ -240,7 +241,7 @@ export const GAME_LIST = gameListSQL();
  * (names of systems, what each copy says of its play) is read for the games on the page alone.
  * needs: the conditions and the order it is for. What they do not name is not worked out.
  */
-export function gameOrderSQL(source, needs) {
+export function gameOrderSQL(source, needs, { title = false } = {}) {
   const played = /\b(played_entry|is_played)\b/.test(needs);
   const recent = /\brecent_minutes\b/.test(needs);
   return `WITH ${source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : ''} agg AS (
@@ -254,7 +255,7 @@ export function gameOrderSQL(source, needs) {
   rec AS (${recent ? `
     SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ?
       ${source ? 'AND entry_id IN selected' : ''} GROUP BY game_id` : 'SELECT 0 game_id, 0 recent_minutes WHERE ? IS NULL'})
-  SELECT g.id, agg.minutes, ${played ? `${playedSQL(source)} is_played,` : ''} COALESCE(rec.recent_minutes, 0) recent_minutes
+  SELECT g.id, ${title ? 'g.title,' : ''} agg.minutes, ${played ? `${playedSQL(source)} is_played,` : ''} COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
 }
 
@@ -335,6 +336,20 @@ export const flag = (v) => (v === true || v === 'true' || v === 1 || v === '1' ?
 export const MAX_PLAYTIME_MIN = 100 * 366 * 1440; // a hundred years
 // search text for `LIKE ? ESCAPE '\'`: % and _ are literal characters, not wildcards
 export const likeText = (s) => `%${String(s).replace(/[\\%_]/g, '\\$&')}%`;
+/**
+ * A game's title holds these words, as { sql, args }: also with spaces and marks left out on both sides, so "majoras"
+ * finds "Majora’s Mask" and "nier automata" finds "NieR:Automata". A _ or % is meant as typed, so such
+ * words are looked for only as they are. g: the alias games go by in the query.
+ */
+export function titleHas(q, g = 'g') {
+  if (/[_%]/.test(q)) return { sql: `${g}.title LIKE ? ESCAPE '\\'`, args: [likeText(q)] };
+  const has = (column, words) => ({ sql: `${column} LIKE ? ESCAPE '\\'`, arg: likeText(words) });
+  const plain = normalizeTitle(q);
+  const squashed = plain.replace(/ /g, '');
+  const ways = [has(`${g}.title`, q), has(`${g}.norm_title`, plain),
+    ...(squashed.length >= 3 ? [has(`REPLACE(${g}.norm_title, ' ', '')`, squashed)] : [])];
+  return { sql: `(${ways.map((w) => w.sql).join(' OR ')})`, args: ways.map((w) => w.arg) };
+}
 /** toTime() of a body field; a value that is given but is not a time is a 400, never "no time". */
 export function timeField(b, k) {
   const t = toTime(b[k]);

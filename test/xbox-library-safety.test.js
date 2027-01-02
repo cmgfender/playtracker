@@ -152,6 +152,29 @@ for (const runtime of ['server', 'ios']) {
     assert.equal(h.svc.account(id).state.xuid, x.xuid);
   });
 
+  check('a contradictory Xbox reply leaves the open game and library intact', async (h, x, id) => {
+    await h.sync(id);
+    x.setPresence([{ type: 'Scarlett', titles: [{ id: '91', name: 'Old favorite', placement: 'Full' }] }]);
+    await h.poll(id);
+    const presence = () => h.db.prepare('SELECT * FROM presence').all();
+    const before = presence();
+    assert.equal(before.length, 1);
+    clock.advance(5 * 60000);
+    x.on.presence = () => Response.json({ people: [{ xuid: x.xuid, XUID: '2222', state: 'Offline' }] });
+    await h.poll(id);
+    assert.deepEqual(presence(), before);
+    x.on.titleHistory = () => Response.json({ Xuid: '2222', titles: [{ titleId: '94', name: 'Different game', devices: ['XboxOne'] }] });
+    assert.ok((await h.sync(id)).status >= 400);
+    assert.equal(h.entry(id, '94'), undefined);
+    assert.equal(h.entry(id, '91').playtime_min, 120);
+    assert.equal(h.svc.account(id).state.xuid, x.xuid);
+    delete x.on.presence;
+    clock.advance(5 * 60000);
+    await h.poll(id);
+    assert.equal(presence().length, 1);
+    assert.equal(presence()[0].started_at, before[0].started_at);
+  });
+
   check('a changed profile in title history never overwrites the original', async (h, x, id) => {
     await h.sync(id);
     const xuid = x.xuid;

@@ -68,10 +68,11 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
         const el = document.createElement('div');
         el.innerHTML = donut([{label:'A', value:999,color:'red'},{label:'B',value:1,color:'blue'}]) +
           sparkline(Array(20).fill(2)) + sparkline(Array(20).fill(4));
-        return { tiny:parseFloat(el.querySelector('circle[stroke="blue"]').getAttribute('stroke-dasharray')),
+        return { short:[[1],[0,3],[0,3,2]].map(v => sparkline(v) !== ''), tiny:parseFloat(el.querySelector('circle[stroke="blue"]').getAttribute('stroke-dasharray')),
           gradients:new Set([...el.querySelectorAll('linearGradient')].map(g => g.id)).size };
       });
       assert.ok(charts.tiny > 0);
+      assert.deepEqual(charts.short,[false,false,true],'two days are no trend: on January 2 they were one stray square');
       assert.equal(charts.gradients,2);
       // the 4th bar: its week's sessions
       const bar = page.locator('#st-body .chart.bar').first().locator('.hit.go').nth(3);

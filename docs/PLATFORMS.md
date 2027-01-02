@@ -378,6 +378,36 @@ Vestigo is not affiliated with Bungie.
 
 Vestigo is not affiliated with itch.io.
 
+## GOG, Epic and other PC games (through Vestigo PC Game Tool, Alpha)
+
+GOG's user agreement doesn't let other programs collect from its services, Epic has no official way to read play time, and Battle.net, EA, Ubisoft, Riot, Amazon and Rockstar offer none at all. So nothing is asked of a store. What the PC itself knows is enough: GOG Galaxy's `galaxy-2.0.db`, Heroic's `store/timestamp.json`, Lutris's `pga.db` and Prism Launcher's `instance.cfg` files hold hours, and Windows knows which game is running.
+
+- **Windows** uses [a readable script](../public/helper/windows.ps1) and the Windows compiler. The app starts at sign-in. Right-click the tray icon to view the destination, change what you share, pause or quit. Galaxy-only mode reads launcher history without looking for running games.
+- **With PC games enabled, how it sees a game:** every 30 seconds it takes the list of running programs. For one it hasn't seen before it asks Windows for the file's path, with the least right there is (`PROCESS_QUERY_LIMITED_INFORMATION`). A program counts when it is in a game's folder and has a window. Launchers, crash reporters, updaters and anti-cheat don't count. Windows itself says to the second when the program started and ended.
+- **Where games are** comes from what the stores wrote in the registry, Epic's manifests, optionally Steam's `appmanifest` files, the `MicrosoftGame.config` of an Xbox PC game, `Games` folders on fixed drives, and the folder you name. For every other launcher it asks the list of games Windows keeps itself (`GameConfigStore`), and leaves out browsers, players and editors that got in there.
+- **Optional Steam and Xbox timing:** with the account connected, its total counts and the tool only adds when the game ran. It goes into the same live play the account reports, so a console or another PC is not disturbed. The number of the Steam account signed in on the PC goes along, and play of a Steam account that isn't in this library is ignored. Without the account connected, those games count under PC games, and move to the account once you connect it.
+- The helper signs in to no store, listens on no port, reads no game memory and does not update itself. In Accounts, pause reports for a single PC or disconnect it. A local pause stops even the periodic check for resume or disconnect.
+- **Vestigo PC Game Tool on Linux** is one Python script, [`public/helper/launchers.py`](../public/helper/launchers.py), for Python 3.6 or later with nothing to install. A systemd timer of the user starts it every ten minutes, or cron where there is no such timer. It reads Heroic, Lutris and Prism Launcher, installed normally or from Flathub, and needs no root. A Steam Deck has all it needs.
+- **What they send** to `POST /api/v1/galaxy/report`: names, minutes and last play from a launcher's record, and the store, name, start and end of each game seen running. From Galaxy also the GOG user number they belong to and which ids are extras. Galaxy's record holds other stores' games and sign-ins too, and those are never read into a message.
+- **Setup and reports.** Copy the command and verify the destination. Paste the separate private key only into the hidden prompt. The command checks the script digest. Use HTTPS to protect setup and play data. Signing authenticates reports and responses without encrypting the traffic. Windows protects the reporting key for the current user. Linux stores it in a file only that user can read. Linux also supports `--pause`, `--resume`, `--share=galaxy`, `--share=pcgames`, `--share=galaxy,pcgames` and `--remove` on the installed script.
+- **When Vestigo is away,** sessions wait on the PC, up to a thousand of them.
+- **A game both see:** when Galaxy runs and counts a GOG or Epic game, its minutes come from Galaxy and its start and end from what was seen running. Nothing counts twice.
+- **Totals** go through the same engine as Steam's. A look that finds nothing new only moves the start of the next session's window, and adds no line to the sync history.
+- **Last played:** Heroic and Lutris write when a game closed. Galaxy doesn't say whether its time is a game's start or its end. The first sitting of 30 minutes or more that appears between two looks shows which, and every later one is placed by it.
+- **Heroic's totals** can include play from other computers, because Heroic takes over the store's own total when you open a game's page. Time that arrives without new play on that computer is added as history, not as a session.
+- **Several computers** can send to the same accounts. The highest total of a game counts, and each computer's play is placed since its own last look, so a Steam Deck that was offline keeps its evening.
+- **Joining:** games imported before from Galaxy's file, Heroic, Lutris or Playnite become the account's, with their hours counted once. Trackers such as GameScrobbler leave these games to the account.
+
+Limits:
+
+- Windows and Linux, not a Mac. Play the launcher or tool didn't see isn't here.
+- On Windows, games other than GOG's and Epic's count from the day the tool is set up. On Linux there is no playing now, and a game started inside another launcher, such as Battle.net under Lutris, counts as that launcher's time.
+- Smart App Control in Windows 11 blocks programs without a paid signature, this one too.
+- A game left open counts as being played, as in Steam.
+- One GOG user a library: a PC where somebody else is signed in to Galaxy is refused. Heroic and Lutris don't say who played.
+- Play that each computer counted only for itself isn't added up: Lutris on two computers, Epic in Galaxy, or Heroic with its play time sync turned off.
+- On one computer, Heroic's and Lutris's times for the same game are added together.
+
 ## Tachi (Kamaitachi and Bokutachi)
 
 **Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.

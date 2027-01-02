@@ -201,6 +201,45 @@ describe('importing', () => {
     await box(); assert.equal(sum(), 500); await galaxy(); assert.equal(sum(), 500, JSON.stringify(games()));
     wipe(); await post('/import', JSON.stringify({ games: [{ title: 'Bully', platform: 'PC', playtime_minutes: 500 }] })); await galaxy(); await box(); assert.deepEqual(games(), [['Bully', 'pc', 500]]);
   });
+  test('GOG only counts GOG play when choosing a person, even on a shared Galaxy PC', () => {
+    const data = database([LIBRARY[0], ['steam_2','Other',20000,null,{user:OTHER}]]);
+    const r = appFiles([{name:'galaxy-2.0.db',data}], {store:'gog'});
+    assert.deepEqual(brief(r), [[LIBRARY[0][1], 'gog', 6000, '2024-11-20T14:18:42Z']]);
+  });
+  test('Galaxy user IDs one apart cannot blend names, ratings, hidden flags or totals', () => {
+    const data = database([['gog_1','Mine',100,null,{user:2n**54n,stars:5}],
+      ['gog_1','Theirs',10,null,{user:2n**54n+1n,stars:1,hidden:1}]]);
+    const r = read(data);
+    assert.deepEqual(brief(r), [['Mine','gog',100,undefined]]);
+    assert.equal(r.rows[0].rating,10);
+    assert.equal(r.rows[0].hidden,undefined);
+  });
+  test('shared GOG files require a choice, which is bound to the preview and never reveals account IDs', async () => {
+    const data = database([['gog_1','Mine',100,null,{user:2n**54n}],
+      ['gog_1','Theirs',10,null,{user:2n**54n+1n}]]);
+    const body = (profile) => JSON.stringify({store:'gog',profile,files:[{name:'galaxy-2.0.db',base64:data.toString('base64')}]});
+    const dry = '/import/apps?dry_run=true';
+    const choice = (await post(dry,body())).body;
+    assert.deepEqual(choice.profiles.map(x=>x.minutes),[100,10]);
+    assert.doesNotMatch(JSON.stringify(choice),/1801439850948198|never-read-this/);
+    assert.equal(choice.preview_id,undefined);
+    const [a,b] = choice.profiles;
+    assert.notEqual(a.key,b.key);
+    assert.equal((await post('/import/apps',body())).status,400);
+    assert.equal((await post(dry,body('unknown'))).status,400);
+    const preview = (await post(dry,body(b.key))).body;
+    assert.equal(preview.library.after.minutes,10);
+    const confirm = '/import/apps?if_preview='+preview.preview_id;
+    assert.equal((await post(confirm,body(a.key))).status,412);
+    assert.deepEqual(games(),[]);
+    assert.equal((await post(confirm,body(b.key))).status,200);
+    assert.deepEqual(games(),[['Theirs','gog',10]]);
+    const newer = (await post(dry,body())).body;
+    assert.equal(newer.profiles[1].previous,true);
+    const single = appFiles([{name:'galaxy-2.0.db',data:database([['gog_1','Theirs',10,null,{user:2n**54n+1n}]])}], {store:'gog',person:a.key});
+    assert.equal(single.profiles.length,1);
+    assert.equal(single.profiles[0].previous,false);
+  });
   test('looking at a file first does not choose its person', async () => {
     const data = (g) => JSON.stringify({ files: [{ name: 'galaxy-2.0.db', base64: database(g).toString('base64') }] });
     await post('/import/apps?dry_run=1', data([['gog_2', 'Theirs', 90, null, { user: OTHER }]]));

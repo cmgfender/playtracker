@@ -17,6 +17,7 @@ import { Igdb, tidyTimes } from './services/igdb.js';
 import { SteamReviews } from './services/steamreviews.js';
 import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
+import { coversFrom } from './services/chatcards.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
 import { GameTrackProfile } from './services/gametrackprofile.js';
@@ -33,7 +34,7 @@ import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { timerPlaying } from './services/timer.js';
-import { Auth, keyGiven, parseCookies } from './auth.js';
+import { Auth, HELPER_PATH, keyGiven, parseCookies } from './auth.js';
 import { Household } from './household.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
@@ -96,7 +97,7 @@ function codeId() {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.py': 'text/plain; charset=utf-8',
 };
 
 /** Accept-Encoding allows `coding` (RFC 9110 §12.5.3: q=0 means "not acceptable"; a named coding overrides *). */
@@ -266,17 +267,38 @@ function staticServer(dir, { dev, packed = PACKED_DIR }) {
   return serve;
 }
 
-async function readBody(req, limit = 256 * 1024 * 1024) {
+export async function readBody(req, limit = 256 * 1024 * 1024) {
   const chunks = [];
-  let size = 0;
+  let size = 0, body = null;
+  const length = Number(req.headers?.['content-length']);
   // The native HTTP iterator otherwise destroys the socket on an early throw.
   // The embedded engine supplies a plain async iterable.
   const stream = req.iterator ? req.iterator({ destroyOnReturn: false }) : req;
   for await (const c of stream) {
     size += c.length;
     if (size > limit) throw new HttpError(413, 'Request body too large');
-    chunks.push(c);
+    // Never reserve a large upload on the strength of its headers. Once a
+    // quarter has arrived, move to the final buffer and let the earlier chunks
+    // go. A streamed request with no reliable length still uses the normal path.
+    if (body && size > length) {
+      chunks.push(body.subarray(0, size - c.length));
+      body = null;
+    }
+    if (body) body.set(c, size - c.length);
+    else {
+      chunks.push(c);
+      if (req.iterator && Number.isSafeInteger(length) && length >= 256 * 1024 &&
+          length <= limit && size < length && size >= length / 4) {
+        body = Buffer.alloc(length);
+        let at = 0;
+        for (const chunk of chunks) { body.set(chunk, at); at += chunk.length; }
+        chunks.length = 0;
+      }
+    }
   }
+  if (body) return body.subarray(0, size);
+  // The on-device engine already supplies one complete Buffer.
+  if (chunks.length === 1 && Buffer.isBuffer(chunks[0])) return chunks[0];
   return Buffer.concat(chunks);
 }
 
@@ -400,7 +422,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   } catch (e) { log.warn?.(`Joining the pages of one game failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   if (privateBackups) backups.dir = privateBackups;
-  const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
+  const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text, coversFrom(db)); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
   try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
@@ -440,6 +462,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // a name refused by hostAllowed (only checked while there is no password: a cookie never
   // reaches a rebound name, so a password already stops the attack); each is logged once
   const refusedHosts = new Set();
+  /** An answer the helper on a PC can tell is Vestigo's own. */
+  const answerPc = (req, res, pc, status, data) => {
+    const text = JSON.stringify(data);
+    res.setHeader('X-Vestigo-Signature', auth.signPc(pc, status, text));
+    return sendJson(req, res, status, new JsonText(text));
+  };
   const refuseHost = (req, res, json) => {
     const host = hostName(req.headers.host);
     const name = envSource('ALLOWED_HOSTS') || `${BRAND.envPrefixes[0]}ALLOWED_HOSTS`;
@@ -543,11 +571,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const who = grant?.who || auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) {
       await discardRejectedUpload(req, res);
+      // (a signed "no": only then does the helper on the PC remove itself)
+      if (who.pc && pathname === HELPER_PATH) return answerPc(req, res, who.pc, 410, { error: 'This PC was disconnected in Vestigo', details: { code: 'key_ended' } });
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
+    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for Vestigo PC Game Tool only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our
@@ -591,17 +622,20 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
         // big bodies only where they belong (imports), and never before authentication
         const buf = await readBody(req, m.route.doc.bigBody ? 256 * 1024 * 1024 : m.route.doc.public ? 64 * 1024 : 4 * 1024 * 1024);
+        if (who.pc && !auth.acceptPc(who.pc, buf)) throw new HttpError(401, 'This message was changed on its way, or came a second time.');
         ctx.rawBuffer = buf; // binary uploads (ZIP exports)
         const raw = m.route.doc.binary ? '' : buf.toString('utf8');
-        ctx.rawBody = raw;
         const type = String(req.headers['content-type'] || '');
         // text bodies (CSV imports, license lists) stay in rawBody; body is always an object, so a
         // route reading c.body.x never meets a string
-        if (/csv|text\/plain/.test(type)) ctx.rawType = 'csv';
+        if (/csv|text\/plain/.test(type)) { ctx.rawType = 'csv'; ctx.rawBody = raw; }
         else if (raw.trim()) {
           try { ctx.body = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON body'); }
         }
         if (ctx.body === null || typeof ctx.body !== 'object') ctx.body = {};
+        // Import confirmation compares the exact bytes. Ordinary JSON handlers
+        // only need the parsed object once authentication has finished.
+        if (!m.route.doc.bigBody && !m.route.doc.binary) ctx.rawBuffer = undefined;
       }
       // A switch or revocation can happen while the request body is arriving.
       // Recheck the library before any route preparation or handler runs.
@@ -616,7 +650,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (req.method === 'GET') roomFor(db, pathname);
       const out = await m.route.handler(ctx);
       if (req.method !== 'GET') flushRollups(db);
-      if (!sent) sendJson(req, res, 200, out ?? { ok: true });
+      if (!sent && who.pc) answerPc(req, res, who.pc, 200, out);
+      else if (!sent) sendJson(req, res, 200, out ?? { ok: true });
       const ms = Date.now() - t;
       if (req.method === 'GET' && !sent) prepare.note(pathname + url.search, ms);
       if (ms > 3000) {
@@ -722,7 +757,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
   function metrics(req, res, url, wrongHost, grant) {
     const who = grant?.who || auth.identify(req, parseCookies(req.headers.cookie), url);
-    if (grant && who.via === 'token' && !['full', 'read'].includes(who.scope)) { res.writeHead(403); return res.end('Forbidden'); }
+    if (who.via === 'token' && (who.scope === 'helper' || (grant && !['full', 'read'].includes(who.scope)))) { res.writeHead(403); return res.end('Forbidden'); }
     if (!who.ok) { res.writeHead(401); return res.end('Unauthorized'); }
     if (wrongHost && who.via !== 'token') return refuseHost(req, res, false);
     const l = lifetime(db);

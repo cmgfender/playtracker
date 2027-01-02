@@ -234,6 +234,7 @@ describe('phone polish', UI, () => {
   test('Achievements: a wrapped line never starts with the separator', async () => {
     const { page, close } = await inApp('/achievements');
     try {
+      await page.evaluate(() => document.querySelectorAll('[data-ao-more]').forEach((b) => b.click())); // every row, not the first five
       const bad = await page.evaluate(() => [...document.querySelectorAll('.ach-sub > span:last-child')].filter((s) => {
         const n = s.firstChild; const at = n?.data?.indexOf('·') ?? -1;
         if (at < 0) return false;
