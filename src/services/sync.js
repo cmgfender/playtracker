@@ -263,7 +263,18 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (groups) meta.trophy_groups = groups;
     const listed = listedDays(it);
     if (listed) meta.recent_days = listed;
+    // The daily report can arrive before the lifetime total. Keep the last
+    // credited comparison point, even through a partial or empty reply.
+    // Descriptive metadata can still change while those minutes are pending.
+    const nintendo = account.platform === 'nintendo';
+    const previousDays = nintendo && entry ? safeJson(entry.meta,{}) : null;
+    if (nintendo && (!entry || previousDays?.initial_partial) &&
+        (!readable || it.incompletePlaytime)) meta.initial_partial = true;
     const metaJson = JSON.stringify(meta);
+    const through = previousDays && (previousDays.recent_credit_through || entry.last_played_at || entry.last_synced_at);
+    const creditedDays = previousDays && (previousDays.recent_days || (listed && through
+      ? Object.fromEntries(Object.entries(listed).filter(([day]) => localDay(day) <= through))
+      : null));
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     if (playtime == null) playtime = entry?.playtime_min || 0;
 
@@ -461,7 +472,14 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // pending so it accumulates into the next real session.
       refreshMetadata();
       if (delta === 0) {
-        keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
+        let kept = metaJson;
+        if (previousDays) {
+          if (creditedDays) meta.recent_days = creditedDays;
+          else if (through && (previousDays.recent_credit_through || !entry.last_played_at || lastPlayedAt > through)) meta.recent_credit_through = through;
+          if (previousDays.played_days != null) meta.played_days = previousDays.played_days;
+          kept = JSON.stringify(meta);
+        }
+        keepEntry.run(it.playCount ?? null, kept, entry.id, it.playCount ?? null, kept);
         // An unknown reading tells us nothing about the time of the next
         // credit. Keep the window open from the last successful check.
         if (readable || it.cachedPlaytime) unmemoized(db, checkedEntry.run(now, entry.id));
@@ -537,7 +555,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (delta <= 0 || delta < minSession) continue;
     }
 
-    const prevMeta = safeJson(entry.meta, {});
+    const prevMeta = previousDays || safeJson(entry.meta, {});
     updEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, metaJson, entry.id);
     insSnap.run(entry.id, syncId, now, sourceTotal);
     if (it.backfill) {
@@ -549,10 +567,29 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       continue;
     }
 
+    if (previousDays?.initial_partial) {
+      // The second console's first complete total includes old play. Only
+      // daily growth since first seeing this game can establish new minutes.
+      const since = entry.first_seen_at;
+      let fresh = 0;
+      for (const [day, minutes] of Object.entries(listed || {})) {
+        const start = localDay(day);
+        if (start > now || (start < since && !(start === startOfDay(since) && lastPlayedAt > since))) continue;
+        fresh += Math.max(0, minutes - (creditedDays?.[day] || 0));
+      }
+      fresh = Math.min(delta, fresh);
+      if (delta > fresh) history(entry, delta - fresh, it, {
+        tracking_start: since, recent_min: undefined,
+        last_played_at: lastPlayedAt && lastPlayedAt <= since ? lastPlayedAt : undefined,
+      });
+      delta = fresh;
+      if (!delta) continue;
+    }
+
     stats.games_changed++;
     let [ws, we] = model.window(entry.last_synced_at || prevSync || entry.first_seen_at, now);
     // days the platform lists that were over before this window: the play goes on them
-    for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: prevMeta.recent_days, long: env.typical.long }) : []) {
+    for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: creditedDays || prevMeta.recent_days, long: env.typical.long }) : []) {
       current.ext = extId;
       play(entry, it.title || entry.title, { ...x, note: x.started ? null : 'The day Nintendo says it was played' });
       delta -= x.minutes;
