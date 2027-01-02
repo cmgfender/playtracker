@@ -18,7 +18,8 @@ describe('two taps on a slow button', { skip: skipReason || false }, () => {
     const sent = [];
     await page.route('**/api/v1/**', async (route) => {
       const q = route.request();
-      if (q.method() !== 'GET') {
+      // (Home says by itself which suggestion it showed, a while after it opens: no tap's doing)
+      if (q.method() !== 'GET' && !q.url().endsWith('/suggest/seen')) {
         sent.push(`${q.method()} ${new URL(q.url()).pathname}`);
         await new Promise((r) => setTimeout(r, 400));
       }
