@@ -225,8 +225,14 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     return !known.length || oneName(game.title) || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
-  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
+  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntries, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
 
+  // copies whose total was read and found the same: their last_synced_at is written together, after the last one
+  const checked = new Set();
+  const saveChecked = () => {
+    if (checked.size) unmemoized(db, checkedEntries.run(now, JSON.stringify([...checked])));
+    checked.clear();
+  };
 
   for (let it of items) {
     if (!it || it.extId == null) continue;
@@ -251,6 +257,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // A cached total is already adjusted and may predate an edit made
     // during the provider request. Use the current row below in that case.
     let entry = getEntry.get(account.id, extId);
+    // (the same title listed twice in one reply: its second turn reads what the first one wrote)
+    if (entry && checked.has(entry.id)) { saveChecked(); entry = getEntry.get(account.id, extId); }
     const reported = it.cachedPlaytime || (entry && it.incompletePlaytime) ? undefined : it.playtimeMin;
     const reading = minutesValue(reported);
     const readable = Number.isFinite(reading);
@@ -454,6 +462,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     function refreshMetadata() {
       const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null];
+      // (the row was just read: most titles of most syncs have nothing to write, and need not ask the database)
+      if (fields[0] === entry.title && (!fields[1] || fields[1] === entry.icon_url) && (!fields[2] || fields[2] === entry.cover_url)
+        && (!lastPlayedAt || lastPlayedAt === entry.last_played_at) && (!fields[4] || entry.first_played_at != null) && entry.missing_since == null) return;
       touchEntry.run(...fields, entry.id, ...fields);
     }
     if (delta === 0 || (delta > 0 && delta < minSession)) {
@@ -461,10 +472,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // pending so it accumulates into the next real session.
       refreshMetadata();
       if (delta === 0) {
-        keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
+        if (metaJson !== entry.meta || (it.playCount != null && it.playCount !== entry.play_count)) keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
         // An unknown reading tells us nothing about the time of the next
         // credit. Keep the window open from the last successful check.
-        if (readable || it.cachedPlaytime) unmemoized(db, checkedEntry.run(now, entry.id));
+        if (readable || it.cachedPlaytime) checked.add(entry.id);
         if (eh?.crumb) setHist(entry.id, { crumb: null });
       } else if (eh) {
         // The crumb was played before the read that first showed it. A read that finds it
@@ -472,7 +483,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         // at the read before the crumb (a one-minute launch, then a month of hourly reads, made
         // the next evening's sitting "days without a sync": asked about, a minute put on a day
         // in between).
-        if (eh.crumb === delta) unmemoized(db, checkedEntry.run(now, entry.id));
+        if (eh.crumb === delta) checked.add(entry.id);
         else setHist(entry.id, { crumb: delta });
       }
       continue;
@@ -609,6 +620,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       stats.late_minutes += excess;
     }
   }
+  saveChecked();
 
   finishRun(env);
   return env.stats;
