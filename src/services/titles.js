@@ -1,6 +1,8 @@
 // Title normalisation + fuzzy matching used to group the same game across
 // platforms/accounts and to suggest likely duplicates.
 
+import { SMALL } from './small.js';
+
 const PLATFORM_TAGS = [
   /\((?:ps4|ps5|ps3|ps vita|psvr2?|xbox one|xbox series x\|s|xbox series x|xbox 360|pc|windows|win10|steam|microsoft store)\)/g,
   /\b(?:ps4|ps5)\s*(?:&|and|\/)\s*(?:ps4|ps5)\b/g,
@@ -35,7 +37,14 @@ export const TITLE_RULES = 2;
 // the library-wide views (series, franchises, a game's standing) normalise every title again after
 // each write: a pure function of the title, so its answers are kept (cleared past a bound)
 const NORM_CACHE = new Map();
-const NORM_CACHE_MAX = 100_000;
+// Keep enough for repeat visits to a large library, without pinning a whole
+// import or years of one-off searches. Long values still use the same rules.
+const CACHE_MAX = SMALL ? 8192 : 100_000;
+function rememberTitle(cache, key, value) {
+  if (key.length > 256) return;
+  if (cache.size >= CACHE_MAX) cache.clear();
+  cache.set(key, value);
+}
 
 // spaces, controls, zero-width marks, blank letters and braille, and the marks a title is shown without
 const UNSEEN = /[\s\p{Cc}\p{Cf}\u115f\u1160\u2800\u3164\uffa0™®©℠]/gu;
@@ -57,8 +66,7 @@ export function normalizeTitle(title) {
   const hit = NORM_CACHE.get(key);
   if (hit !== undefined) return hit;
   const out = normalizeUncached(key);
-  if (NORM_CACHE.size >= NORM_CACHE_MAX) NORM_CACHE.clear();
-  NORM_CACHE.set(key, out);
+  rememberTitle(NORM_CACHE, key, out);
   return out;
 }
 
@@ -110,16 +118,16 @@ const bigramCache = new Map();
 function bigrams(s) {
   const hit = bigramCache.get(s);
   if (hit) return hit;
-  if (bigramCache.size > 200_000) bigramCache.clear();
   const out = computeBigrams(s);
-  bigramCache.set(s, out);
+  rememberTitle(bigramCache, s, out);
   return out;
 }
 
 /** The string's bigrams (pairs of UTF-16 code units, whitespace removed) as sorted numbers, repeats kept. */
 function computeBigrams(s) {
   const t = s.replace(/\s/g, '');
-  const out = new Float64Array(Math.max(0, t.length - 1));
+  // Two UTF-16 code units fit exactly, including the highest pair 0xffffffff.
+  const out = new Uint32Array(Math.max(0, t.length - 1));
   for (let i = 0; i < out.length; i++) out[i] = t.charCodeAt(i) * 65536 + t.charCodeAt(i + 1);
   return out.sort();
 }
@@ -129,12 +137,24 @@ const numberCache = new Map();
 export function numbers(t) {
   let n = numberCache.get(t);
   if (n === undefined) {
-    if (numberCache.size > 200_000) numberCache.clear();
     // digits wherever they sit ("borderlands4", "evolved²" spelled "evolved2", "3d"), and the roman
     // numerals past ten, which normalisation leaves as letters ("final fantasy xv" / "xvi")
-    numberCache.set(t, n = [...(t.match(/\d+/g) || []), ...(t.match(ROMAN_HIGH_RE) || []).map((r) => String(ROMAN_HIGH[r]))].sort().join(' '));
+    n = [...(t.match(/\d+/g) || []), ...(t.match(ROMAN_HIGH_RE) || []).map((r) => String(ROMAN_HIGH[r]))].sort().join(' ');
+    rememberTitle(numberCache, t, n);
   }
   return n;
+}
+
+/** A bulk comparison can outlive the library that prompted it. At the server's
+ * existing idle collection, discard large tables only. Normal searches stay warm. */
+export function trimTitleCaches() {
+  let released = 0;
+  for (const cache of [NORM_CACHE, bigramCache, numberCache]) {
+    if (cache.size <= (SMALL ? 4096 : 16384)) continue;
+    released += cache.size;
+    cache.clear();
+  }
+  return released;
 }
 
 /** Sørensen–Dice similarity of two (already normalised) strings, 0..1 */
