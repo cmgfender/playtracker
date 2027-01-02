@@ -20,6 +20,7 @@ import { membership, unitGame, careerGames } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
 import { GENS, GEN_BY_ID, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
+import { studioIndex, studioDetail, studioBrief, studiosToFind, knownStudio } from './studios.js';
 import { careerPlays, windowPlays, platformPlays, brief, tell } from './legends/story.js';
 
 export { addEra, updateEra, removeEra, listEras, dismissEra } from './legends/eras.js';
@@ -153,34 +154,27 @@ export function legends(db, settings, { now = Date.now(), named = false } = {}) 
   });
 }
 
-// Developer credits are narrower than Makers. No series guesses, parent companies or
-// publisher credits. A co-development belongs once to each studio, even on a multi-copy game.
-const creditKey = (name) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+/**
+ * The studios, each with the games that credit it: narrower than Makers, with no parent company and no
+ * publisher. A game two studios made counts once for each. A well-known studio's own list
+ * (data/studios.js) also brings its games that came with no credit.
+ */
 function developerIndex(db, now) {
   return libraryMemo(db, `legends:credits:${dayKey(now)}`, () => {
     const { games } = careerGames(db, { now });
-    const credits = new Map();
-    for (const { game_id, name } of db.prepare("SELECT game_id, name FROM game_tags WHERE kind='developer' ORDER BY game_id,name").all()) {
-      if (!games.has(game_id) || !name) continue;
-      const id = 'd-' + creditKey(name);
-      if (id === 'd-') continue;
-      if (!credits.has(id)) credits.set(id, { name: name.trim().replace(/\s+/g, ' '), ids: new Set() });
-      credits.get(id).ids.add(game_id);
-    }
+    const { credits } = studioIndex(db, { now });
     const items = [];
-    for (const [id, { name, ids }] of credits) {
-      const plays = careerPlays(Array.from(ids, key => games.get(key)));
-      items.push({ kind: 'developer', id, name, ...brief(plays) });
-    }
-    items.sort((a,b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name));
-    const rank = { developer: items.filter(c => c.minutes > 0).map(c => [c.id, c.minutes]) };
-    const total = [...games.values()].reduce((sum,g) => sum + g.minutes, 0);
-    return { credits, items, standing: { total, rank } };
+    for (const [id, { name, ids }] of credits) items.push({ kind: 'developer', id, name, ...brief(careerPlays([...ids].map((x) => games.get(x)).filter(Boolean))), ...studioBrief(db, id, { now }) });
+    items.sort((a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name));
+    const rank = { developer: items.filter((c) => c.minutes > 0).map((c) => [c.id, c.minutes]) };
+    const total = [...games.values()].reduce((sum, g) => sum + g.minutes, 0);
+    return { items, standing: { total, rank } };
   });
 }
 
+/** Every studio with a game of yours, the most played first, and the well-known ones you have nothing of. */
 export function developers(db, { now = Date.now() } = {}) {
-  return { items: developerIndex(db, now).items };
+  return { items: developerIndex(db, now).items, others: studiosToFind(db, { now }) };
 }
 
 /** One legend's story, or null: { kind, id, name, tagline, window, totals, chapters, years, months, games, series, platforms, ...its kind's own }. */
@@ -200,13 +194,18 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
         count: { games: f.games, played: f.played, finished: f.finished } });
       own = { series_detail: f };
     } else if (kind === 'developer') {
-      const credit = developerIndex(db, now).credits.get(id);
-      if (!credit) return null;
-      Object.assign(L, { name: credit.name, tagline: 'Games in your library that credit this developer, including collaborations.', plays: careerPlays(Array.from(credit.ids, key => m.games.get(key))) });
+      // (any name a studio goes by opens its page; a well-known one has a page with no game of yours too)
+      const known = knownStudio(id);
+      const credit = studioIndex(db, { now }).credits.get(known?.id || id);
+      if (!credit && !known) return null;
+      const ids = credit?.ids || new Set();
+      Object.assign(L, { id: known?.id || id, name: known?.name || credit.name, tagline: 'Games in your library that credit this studio, including the ones it made with others.', plays: careerPlays([...ids].map((x) => m.games.get(x)).filter(Boolean)) });
+      own = { studio_detail: studioDetail(db, { id: L.id, name: L.name, ids, seriesNames: m.seriesNames, now }) };
     } else if (kind === 'maker') {
       const name = MAKER_BY_ID.get(id)?.name || m.studios.get(id);
       if (!name) return null;
       Object.assign(L, { name, tagline: MAKER_BY_ID.has(id) ? 'The games they made and published' : 'A studio you keep coming back to', plays: playsOf(m, m.sets.maker.get(id)) });
+      own = { studio_detail: studioDetail(db, { name, ids: new Set(m.sets.maker.get(id)), seriesNames: m.seriesNames, now }) };
     } else if (kind === 'generation') {
       const g = GEN_BY_ID.get(id);
       if (!g) return null;

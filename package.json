@@ -14,6 +14,7 @@
     "demo": "node --disable-warning=ExperimentalWarning src/demo.js",
     "bench": "node --disable-warning=ExperimentalWarning scripts/bench.js",
     "check:franchises": "node --disable-warning=ExperimentalWarning scripts/check-franchises.js",
+    "check:studios": "node --disable-warning=ExperimentalWarning scripts/check-studios.js",
     "franchise": "node --disable-warning=ExperimentalWarning scripts/franchise.js",
     "lint": "eslint src public scripts test",
     "typecheck": "tsc -p jsconfig.json"

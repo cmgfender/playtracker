@@ -23,11 +23,17 @@ describe('Vestigo web UI: a legend with games that have no hours', { skip: skipR
       add('Halo 4', 0, null);
       const h = await openPage(browser, S.origin);
       try {
-        await h.page.goto(`${S.origin}/legend/maker/xbox`); await waitView(h.page);
+        await h.page.goto(`${S.origin}/legend/platform/psn`); await waitView(h.page);
         const said = await h.page.$$eval('#lg-games .item', (els) => Object.fromEntries(els.map((e) => [e.querySelector('.ttl').textContent, e.querySelector('.sub').textContent.split(' · ')[0]])));
         assert.match(said['Halo 3'], /played, no hours on record$/);
         assert.match(said['Halo: Reach'], /not dated yet$/);
         assert.match(said['Halo 4'], /not played yet$/);
+        // a maker's page is told as a series is: the same three, by what each is to you
+        await h.page.goto(`${S.origin}/legend/maker/xbox`); await waitView(h.page);
+        const title = (t) => h.page.locator('#fr-items-w a', { hasText: t }).first().getAttribute('title');
+        assert.match(await title('Halo 3'), /: played/i);
+        assert.match(await title('Halo: Reach'), /: played/i);
+        assert.match(await title('Halo 4'), /: in your library/i);
       } finally { await h.ctx?.close?.(); }
     } finally { await S.close(); }
   });
