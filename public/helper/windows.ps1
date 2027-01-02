@@ -1052,7 +1052,15 @@ if ($Downloaded) {
     [void](Read-Host 'Press Enter to close')
     return
   } finally { $secret.Dispose(); $inputCode = $null }
-  if (-not $PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ne $setup.hash) {
+  # Use the same built-in .NET digest as the command installer. Get-FileHash
+  # may be missing in Windows PowerShell launched from another shell.
+  $digest = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $fileHash = if ($PSCommandPath) {
+      [BitConverter]::ToString($digest.ComputeHash([IO.File]::ReadAllBytes($PSCommandPath))).Replace('-', '')
+    }
+  } finally { $digest.Dispose() }
+  if (-not $fileHash -or $fileHash -ne $setup.hash) {
     Write-Warning 'This download does not match your setup code. Download the current file from Accounts and try again.'
     [void](Read-Host 'Press Enter to close')
     return
@@ -1077,7 +1085,12 @@ if ($Key -eq 'prompt') {
 if ($Server -notmatch '^https?://[^\s/"]+[^\s"]*$' -or -not $Key) { Write-Warning 'Copy the whole line from Vestigo, under Accounts, and paste it here again.'; return }
 function Test-PendingPlay {
   $state = Join-Path $Home_ 'state.txt'
-  return (Test-Path -LiteralPath $state) -and (Select-String -LiteralPath $state -Pattern '^(played|playing)\t' -Quiet)
+  if (Test-Path -LiteralPath $state) {
+    foreach ($row in [IO.File]::ReadLines($state)) {
+      if ($row -match '^(played|playing)\t') { return $true }
+    }
+  }
+  return $false
 }
 
 $had = Test-Path -LiteralPath (Join-Path $Home_ 'settings.txt')
