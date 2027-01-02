@@ -1856,6 +1856,25 @@ export class SyncService {
     return result;
   }
 
+  /**
+   * What an account says is being played, with what the helper on a PC saw: its games are added, and one it
+   * saw end is left out while the account still calls it running. A console's play is never touched.
+   */
+  withPc(account, polled, now = Date.now()) {
+    const pc = this.pcNow?.(account, now);
+    if (!pc) return polled;
+    const on = new Set(pc.on.map((p) => String(p.extId))); const over = new Set(pc.ended);
+    return [...polled.filter((p) => on.has(String(p.extId)) || !over.has(String(p.extId)) || (account.platform === 'xbox' && !PC_DEVICE.test(p.device || ''))),
+      ...pc.on.filter((p) => !polled.some((x) => String(x.extId) === String(p.extId)))];
+  }
+
+  /** A PC's helper saw one of this account's games start, run or end. */
+  seenOnPc(account, now = Date.now()) {
+    const intervalSec = providers[account.platform].profile.presence.interval_sec;
+    const last = this.presenceState.get(account.id)?.playing;
+    return this.applyPresence(account, this.withPc(account, last && now - last.at < intervalSec * 3000 ? last.list : [], now), { intervalSec, now });
+  }
+
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
   applyPresence(account, playing, { intervalSec = 120, now = Date.now() } = {}) {
     const db = this.db;
@@ -2095,7 +2114,8 @@ export class SyncService {
       if (res.seen?.length) st.seen = { at: now, online: res.online || null, titles: res.seen.slice(0, 10) };
       if (res.shape) st.shape = { at: now, ...res.shape };
       else if (res.online) st.online = res.online;
-      this.applyPresence(account, res.playing || [], { intervalSec: provider.profile.presence.interval_sec, now });
+      st.playing = { at: now, list: res.playing || [] };
+      this.applyPresence(account, this.withPc(account, res.playing || [], now), { intervalSec: provider.profile.presence.interval_sec, now });
       if (res.seen?.length) {
         const echoes = new Set(this.db.prepare('SELECT ext_id FROM presence WHERE account_id = ? AND ended_at IS NULL AND session_id = 0').all(account.id).map((r) => r.ext_id));
         for (const r of st.seen.titles) if (echoes.has(r.id) && PC_DEVICE.test(r.device || '')) r.skipped = 'steam echo';
@@ -2554,13 +2574,15 @@ export function takeRetold(db, account, since, { settings = null } = {}) {
     FROM entries mine JOIN entries t ON t.game_id = mine.game_id AND t.id != mine.id
     WHERE mine.account_id = ? AND mine.first_seen_at >= ? AND mine.baseline_min > 0 AND mine.excluded = 0
       AND t.platform IN (SELECT value FROM json_each(?)) AND t.account_id IS NOT NULL AND t.excluded = 0 AND t.playtime_min > 0
+      -- (a PC also counts other stores' games: only this store's are in the account's total)
+      AND (t.platform != 'pcgames' OR t.ext_id LIKE ?)
       -- Two accounts can be two people. A first total alone cannot tell which one it covers.
       AND NOT EXISTS (SELECT 1 FROM entries other
         WHERE other.game_id = t.game_id AND other.platform = t.platform AND other.account_id != t.account_id
           AND other.excluded = 0 AND other.playtime_min > 0)
       AND json_extract(t.hist, '$.library_adjustment') IS NULL AND json_extract(t.hist, '$.manual') IS NULL
       AND json_extract(mine.hist, '$.same_play') IS NULL AND json_extract(mine.hist, '$.library_adjustment') IS NULL
-    ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify(LEAVE_TO_SOURCE));
+    ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify([...LEAVE_TO_SOURCE, 'pcgames']), `${account.platform}:%`);
   const sittings = db.prepare(`SELECT id, minutes, started_at, ended_at,
       note IS NULL AND window_start = started_at AND window_end = ended_at adjustable
     FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'sync'

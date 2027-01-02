@@ -1,9 +1,9 @@
 // GOG and Epic, through what the player's own PC already keeps. Neither store lets another program ask it for
 // play time, but the launchers write it down: GOG Galaxy on Windows in a database (Epic's too, once Epic is
 // connected there), Heroic and Lutris on Linux in files of theirs. A small script on the PC
-// (public/helper/galaxy.ps1, launchers.py) reads that and sends the names, minutes and last play of these two
+// (public/helper/windows.ps1, launchers.py) reads that and sends the names, minutes and last play of these two
 // stores' games to POST /api/v1/galaxy/report. It never signs in anywhere, and the launchers' own sign-ins
-// stay on the PC.
+// stay on the PC. On Windows it also notices which game is running, which covers every other store: "PC games".
 const store = (id, label, about, first) => ({
   id,
   label,
@@ -12,7 +12,7 @@ const store = (id, label, about, first) => ({
   need: 'GOG Galaxy on Windows, or Heroic or Lutris on Linux or a Steam Deck',
   minutes: 2,
   about,
-  notes: `${first}A small helper on the PC reads your launcher’s own record every ten minutes while the PC is on, and sends only each game’s name, minutes and last play. It never signs in to ${label}.`,
+  notes: `${first}Vestigo PC Game Tool reads your launcher’s own record while the PC is on, and sends only each game’s name, minutes and last play. It never signs in to ${label}.`,
   push: true,
   helper: 'galaxy',
   profile: {
@@ -47,3 +47,44 @@ const store = (id, label, about, first) => ({
 
 export const gog = store('gog', 'GOG', 'How long you played each GOG game, and when you last did.', '');
 export const epic = store('epic', 'Epic Games', 'How long you played each Epic game, and when you last did, as your launcher counted it.', 'On Windows, connect Epic inside GOG Galaxy first. ');
+
+export const pcgames = {
+  id: 'pcgames',
+  label: 'PC games',
+  group: 'store',
+  exact: true, // every session comes with its own start and end
+  fields: [],
+  need: 'Windows, or Lutris, Heroic or Prism Launcher on Linux or a Steam Deck',
+  minutes: 2,
+  about: 'Games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft: Java Edition, other launchers, and games from no store. On Windows, Steam and Xbox games get their exact start and end too.',
+  notes: 'Vestigo PC Game Tool, a small program on the PC, notices when one of your games is running and sends its name, and when it started and ended. Nothing else on the PC is sent, and it signs in nowhere.',
+  push: true,
+  helper: 'galaxy',
+  profile: {
+    history: {
+      update: 'on-exit',
+      last_played: 'end',
+      complete_library: false,
+    },
+  },
+  capabilities: {
+    lifetime: 'the sum of your play sessions (on Linux, your launcher’s total)',
+    recent: null,
+    last_played: 'the end of the latest session',
+    first_played: 'the start of the first session',
+    play_count: null,
+    per_device: 'the store each session was played from',
+    presence: 'on Windows, within half a minute',
+    history_anchors: null,
+    achievements: null,
+    rate_limit: 'None (your own PC)',
+    limitations: [
+      'On Windows it counts from the day you set it up. These stores let nobody read older hours.',
+      'A game left open counts as played, as it does on Steam.',
+      'Steam and Xbox games are left to your Steam and Xbox accounts.',
+    ],
+  },
+  async fetchLibrary() {
+    return { items: null };
+  },
+};
