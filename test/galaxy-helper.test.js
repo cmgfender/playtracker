@@ -1,6 +1,8 @@
 // GOG and Epic through the GOG Galaxy helper on a PC: what it sends becomes two accounts that follow along.
 import { describe, test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { localPcAddress, windowsSetupCode } from '../public/pcline.js';
 import { createApp } from '../src/server.js';
 import { galaxyReport } from '../src/services/galaxyhelper.js';
 import { nextNumber, sendPc, signature } from './helpers/pc.js';
@@ -269,6 +271,39 @@ describe('the key on the PC', () => {
     const text = JSON.stringify({ ...list, same: true }); const auth = signature(key, text);
     const all = await Promise.all(Array.from({ length: 12 }, () => sendPc(base, key, text, { auth })));
     assert.equal(all.filter((r) => r.status === 200).length, 1);
+  });
+  test('a Windows PC can get the unpaired file from a password-protected server and report without Galaxy', async () => {
+    const full = admin();
+    const pc = (await call('POST', '/api/v1/accounts', { platform: 'pcgames', config: {} }, full)).body;
+    const { token, sums } = (await call('POST', '/api/v1/galaxy/keys', {}, full)).body;
+    const file = await fetch(base + '/helper/windows.ps1?v=' + sums.windows);
+    const bytes = Buffer.from(await file.arrayBuffer());
+    assert.equal(file.status, 200);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sums.windows);
+    assert.ok(!bytes.includes(token) && !bytes.includes(base));
+    const folder = "D:\\Charlie's games\\日本語";
+    for (const at of ['http://linux-box.home:7720', 'http://192.168.1.32:7720', 'https://games.example.org', 'https://[fd00::12]:8443']) {
+      assert.equal(localPcAddress(new URL(at).hostname), false);
+      const code = windowsSetupCode({ at, key: token, sums, folder, share: 'pcgames' });
+      assert.match(code, /^VestigoPC1\.[a-zA-Z0-9+/]+=*$/);
+      const data = JSON.parse(atob(code.split('.')[1]));
+      assert.equal(data.server, at);
+      assert.equal(data.token, token);
+      assert.equal(data.share, 'pcgames');
+      assert.equal(data.hash, sums.windows);
+      assert.equal(decodeURIComponent(data.folder), folder);
+    }
+    for (const host of ['localhost', '127.0.0.1', '127.0.1.1', '[::1]', '0.0.0.0', '[::]']) assert.equal(localPcAddress(host), true);
+    for (const at of ['file:///tmp/game', 'http://user@host', 'http://host/path', 'http://host?secret']) {
+      assert.throws(() => windowsSetupCode({ at, key: token, sums, share: 'pcgames' }));
+    }
+    const end = Date.now() - MIN;
+    const body = { pc: 'Windows PC', share: 'pcgames', watch: { sessions: [{ store: 'riot', title: 'VALORANT', start: end - HOUR, end }] } };
+    for (let i = 0; i < 2; i++) {
+      const r = await sendPc(base, token, body);
+      assert.deepEqual([r.status, r.genuine], [200, true]);
+    }
+    assert.equal(db.prepare('SELECT playtime_min FROM entries WHERE account_id = ?').get(pc.id).playtime_min, 60);
   });
   test('the scripts are served without signing in, as plain text', async () => {
     for (const name of ['launchers.py', 'windows.ps1']) {

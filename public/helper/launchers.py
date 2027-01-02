@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Vestigo PC Game Tool, for Linux, Steam Deck included.
+"""Vestigo PC Game Tool (alpha), for Linux, Steam Deck included.
 
 Heroic, Lutris and Prism Launcher keep how long you played each game in files on this computer. This script reads
-them every ten minutes and sends Vestigo the name, minutes, first and last play of those games. That is all it
-sends: Steam's games and your sign-ins stay here. It only reads, signs in nowhere, listens on no port and needs no
-root. Every message is signed: the key never crosses the network, and only an answer with Vestigo's signature counts.
+the chosen games every ten minutes and sends the launcher, game IDs, titles, minutes, dates and sharing
+choices. Sending your computer's name is optional. No store sign-ins, root access or open ports.
+Reports and replies are signed. Use HTTPS for privacy. --pause stops all reads and reports until --resume.
+Use --share=galaxy or --share=pcgames or --share=galaxy,pcgames to change what is sent. Add ,name to include the PC name.
 
 It is set up with the line Vestigo shows under Accounts. To take it off, disconnect this computer there: the
 script then removes itself. Or run it with --remove.
@@ -20,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -30,6 +32,7 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
 FOLDER = DATA / 'vestigo' / 'pc-game-tool'
 SCRIPT = FOLDER / 'launchers.py'
 SETTINGS = FOLDER / 'settings.json'
+PAUSE = FOLDER / 'paused'
 LOG = FOLDER / 'last-run.txt'
 UNITS = CONFIG / 'systemd' / 'user'
 NAME = 'vestigo-pc-game-tool'
@@ -50,7 +53,7 @@ class Problem(Exception):
 def number(value, most=1e9):
     try:
         n = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return n if 0 < n < most else 0.0
 
@@ -62,7 +65,7 @@ def read_json(file):
         return None
 
 
-def heroic(folder):
+def heroic(folder, selected=('galaxy', 'pcgames')):
     """Heroic's play times: minutes, with the last play noted when a game closes."""
     times = read_json(folder / 'store' / 'timestamp.json')
     if not isinstance(times, dict):
@@ -70,6 +73,8 @@ def heroic(folder):
     names = {}
     for store, file in (('gog', 'store_cache/gog_library.json'), ('epic', 'store_cache/legendary_library.json'),
                         ('pcgames', 'store_cache/nile_library.json'), ('pcgames', 'sideload_apps/library.json')):
+        if ('pcgames' if store == 'pcgames' else 'galaxy') not in selected:
+            continue
         library = read_json(folder / file)
         lists = [v for v in library.values() if isinstance(v, list)] if isinstance(library, dict) else []
         for g in (g for one in lists for g in one if isinstance(g, dict)):
@@ -102,8 +107,14 @@ def lutris(file):
             key = 'pcgames_lutris:%s' % slug
         else:
             continue
-        at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(number(last))) if number(last) else None
-        games[key] = {'title': str(title or ''), 'minutes': round(number(hours) * 60), 'first': None, 'last': at}
+        # Unix seconds already exceeded a billion in 2001. A counter limit is not a date limit.
+        stamp = number(last, time.time() + 300)
+        at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(stamp)) if stamp >= 788918400 else None
+        # A second install can repeat a counter or start at zero. Keep its latest date independently.
+        previous = games.get(key, {})
+        games[key] = {'title': str(title or previous.get('title') or ''),
+                      'minutes': max(previous.get('minutes', 0), round(number(hours) * 60)),
+                      'first': None, 'last': latest(previous.get('last'), at)}
     return games
 
 
@@ -135,19 +146,24 @@ def earliest(a, b):
     return min((x for x in (a, b) if x), default=None)
 
 
-def read_all():
+def read_all(share='galaxy,pcgames'):
     """What was played in each launcher, added up. (Two places of one launcher are copies: the higher counts.)"""
     total, found = {}, []
+    selected = set(share.split(','))
     for label, read, places in (('Heroic', heroic, HEROIC), ('Lutris', lutris, LUTRIS), ('Prism Launcher', prism, PRISM)):
+        if label == 'Prism Launcher' and 'pcgames' not in selected:
+            continue
         one = {}
         for place in places:
             if place.exists() and label not in found:
                 found.append(label)
             try:
-                games = read(place)
+                games = read(place, selected) if read is heroic else read(place)
             except sqlite3.Error as e:
                 raise Problem("%s's play times could not be read: %s" % (label, e)) from e
             for key, g in games.items():
+                if ('pcgames' if key.startswith('pcgames_') else 'galaxy') not in selected:
+                    continue
                 had = one.get(key)
                 one[key] = g if not had else {**g, 'minutes': max(had['minutes'], g['minutes']), 'first': earliest(had['first'], g['first']), 'last': latest(had['last'], g['last'])}
         for key, g in one.items():
@@ -170,10 +186,12 @@ def send(saved, games, found):
     server, key = saved['server'], saved['key']
     # (a number is never used twice, even if this stops right after)
     saved['number'] = max(saved.get('number', 0) + 1, int(time.time() * 1000))
-    if SETTINGS.exists():
+    if not saved.get('installing') and SETTINGS.exists():
         save(saved)
     n = str(saved['number'])
-    body = json.dumps({'pc': os.uname().nodename, 'from': found, 'games': games}).encode()
+    share = saved.get('share', 'galaxy,pcgames')
+    body = json.dumps({'check': True} if saved.get('server_paused') else {'pc': os.uname().nodename if 'name' in share.split(',') else 'Linux PC',
+                       'share': share, 'from': found, 'games': games}).encode()
     digest = hashlib.sha256(body).hexdigest()
     who = hashlib.sha256(('id:' + key).encode()).hexdigest()[:16]
     request = urllib.request.Request(server + REPORT, data=body, method='POST', headers={
@@ -196,10 +214,9 @@ def send(saved, games, found):
 
 def save(saved):
     """The settings, which only this user may read."""
-    new = SETTINGS.with_suffix('.new')
-    with open(os.open(str(new), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+    with tempfile.NamedTemporaryFile(mode='w', dir=str(FOLDER), delete=False) as f:
         json.dump(saved, f)
-    new.replace(SETTINGS)
+    os.replace(f.name, str(SETTINGS))
 
 
 def run(*command, **more):
@@ -249,26 +266,57 @@ def log(line):
 
 def look():
     saved = read_json(SETTINGS) or {}
+    if PAUSE.exists() or not isinstance(saved, dict) or not saved.get('key'):
+        return
     try:
-        status, answer, genuine = send(saved, *read_all())
+        payload = ([], []) if saved.get('server_paused') else read_all(saved.get('share', 'galaxy,pcgames'))
+        if PAUSE.exists():
+            return
+        status, answer, genuine = send(saved, *payload)
     except (Problem, KeyError) as e:
         log(str(e))
         return
     if status == 410 and genuine:
         remove()
+    elif status == 200 and genuine and answer.get('ok') is True:
+        if bool(saved.get('server_paused')) != bool(answer.get('pc_paused')):
+            current = read_json(SETTINGS) or {}
+            if current.get('key') != saved['key']:
+                return
+            current['server_paused'] = bool(answer.get('pc_paused'))
+            save(current)
+            if not current['server_paused']:
+                log('Resumed. Will send at the next check.')
+                return
+        log('Paused in Vestigo.' if answer.get('pc_paused') else 'Sent.')
     else:
-        log('Sent.' if status == 200 else 'Vestigo answered %s: %s' % (status, answer.get('error', '')))
+        log('No verified receipt from Vestigo (status %s).' % status)
 
 
-def set_up(server, key):
+def validate(share):
+    choices = set(share.split(','))
+    if not choices.intersection({'galaxy', 'pcgames'}) or choices.difference({'galaxy', 'pcgames', 'name'}):
+        raise Problem('Select the games to share in Vestigo and copy a fresh command.')
+
+
+def set_up(server, key, share='galaxy,pcgames'):
+    validate(share)
+    if PAUSE.exists():
+        raise Problem('Paused on this computer. Resume before setting up again.')
+    if key == '--prompt':
+        import getpass
+        if not sys.stdin.isatty():
+            raise Problem('Run setup in a terminal so the key stays hidden.')
+        key = getpass.getpass('Vestigo PC Game Tool (alpha). Paste the private key for %s: ' % server).strip()
     server = server.strip().rstrip('/')
     if not server.startswith(('http://', 'https://')) or not key:
         raise Problem('Copy the whole line from Vestigo, under Accounts, and paste it here again.')
-    games, found = read_all()
+    games, found = read_all(share)
     if not found:
         raise Problem('Heroic, Lutris and Prism Launcher were not found for this user. Play a game in one of them first, then paste the line again.')
     print('Reading your play time from %s...' % ' and '.join(filter(None, (', '.join(found[:-1]), found[-1]))))
-    saved = {'server': server, 'key': hashlib.sha256(key.encode()).hexdigest()}
+    # Don't overwrite a working setup until the new server has accepted the report.
+    saved = {'server': server, 'key': hashlib.sha256(key.encode()).hexdigest(), 'share': share, 'installing': True}
     status, answer, genuine = send(saved, games, found)
     if status == 401 or (status == 410 and genuine):
         raise Problem('This line is not complete, or this computer was disconnected since. Make a new line in Vestigo, under Accounts.')
@@ -279,8 +327,10 @@ def set_up(server, key):
         raise Problem('The answer from %s was changed on its way here, so nothing was set up.' % server)
     # (this very script stays, the one the pasted line checked)
     code = Path(__file__).read_bytes()
-    FOLDER.mkdir(parents=True, exist_ok=True)
+    FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
+    FOLDER.chmod(0o700)
     SCRIPT.write_bytes(code)
+    del saved['installing']
     save(saved)
     log('Set up.')
     for a in answer.get('accounts', []):
@@ -296,11 +346,38 @@ def main(args):
     if args == ['--remove']:
         remove()
         print('Vestigo PC Game Tool is gone from this computer. What it sent stays in Vestigo.')
+    elif args in (['--pause'], ['--resume']):
+        saved = read_json(SETTINGS)
+        if not isinstance(saved, dict) or not saved.get('key'):
+            print('This user has no Vestigo PC Game Tool setup.', file=sys.stderr)
+            return 1
+        if args == ['--pause']:
+            PAUSE.touch(mode=0o600, exist_ok=True)
+        elif PAUSE.exists():
+            PAUSE.unlink()
+        print('Paused. No launcher reads or reports until you resume.' if PAUSE.exists() else
+              'Resumed. The next report includes the totals your launchers kept while paused.')
+    elif len(args) == 1 and args[0].startswith('--share='):
+        saved = read_json(SETTINGS)
+        share = args[0][8:]
+        try:
+            validate(share)
+        except Problem as e:
+            print(e, file=sys.stderr)
+            return 1
+        if not isinstance(saved, dict) or not saved.get('key'):
+            return 1
+        saved['share'] = share
+        save(saved)
+        print('Updated sharing for the next check. A local pause stays in effect.')
     elif args == ['--run']:
         look()
     else:
         try:
-            set_up(*(args + ['', ''])[:2])
+            if len(args) == 3 and args[2].startswith('--share='):
+                set_up(args[0], args[1], args[2][8:])
+            else:
+                set_up(*(args + ['', ''])[:2])
         except Problem as e:
             print(e, file=sys.stderr)
             return 1

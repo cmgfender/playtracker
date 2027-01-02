@@ -124,16 +124,23 @@ export function galaxySame({ db, sync }, key, now = Date.now()) {
   return fresh;
 }
 
-/** One message from a PC. `key`: the helper's key that sent it, by its number (0: sent by hand with another token). */
-export async function galaxyReport({ db, sync }, body, key = 0) {
-  const now = Date.now();
+/** Validate the launcher side before a combined report can touch any games or presence. */
+export function readPcLibrary(db, body) {
   const launchers = Array.isArray(body.games);
-  const stores = launchers ? HELPED : STORES;
+  const selected = typeof body.share === 'string' ? body.share.split(',') : null;
+  const stores = (launchers ? HELPED : STORES).filter(s => !selected || selected.includes(s === 'pcgames' ? 'pcgames' : 'galaxy'));
   const connected = helperAccounts(db);
   const accounts = connected.filter((a) => stores.includes(a.platform));
   const known = accounts.map((a) => a.state?.galaxy_user).find(Boolean) || null;
   const read = launchers ? launcherRows(body.games) : galaxy(tables(body), known);
   if (known && read.person && read.person !== known) throw new HttpError(409, 'GOG Galaxy on this PC is signed in as somebody else than before. Nothing was changed. To track this person instead, disconnect GOG in Vestigo and connect it again.', { code: 'other_person' });
+  return { launchers, stores, accounts, read };
+}
+
+/** One message from a PC. `key`: the helper's key that sent it, by its number (0: sent by hand with another token). */
+export async function galaxyReport({ db, sync }, body, key = 0, library = readPcLibrary(db, body)) {
+  const now = Date.now();
+  const { launchers, stores, accounts, read } = library;
   const found = Object.fromEntries(stores.map((s) => [s, read.rows.filter((r) => r.platform === s && !(s === 'pcgames' && countedElsewhere(db, r.title)))]));
   const time = (v) => (v ? Date.parse(v) : null);
   const out = [];

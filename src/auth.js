@@ -143,7 +143,7 @@ export class Auth {
     const keys = this.pcKeys();
     if (sha(body) !== pc.body || !(pc.n > (keys[pc.id]?.n ?? Infinity))) return false;
     this.savePcKeys({ ...keys, [pc.id]: { ...keys[pc.id], n: pc.n, at: Date.now() } });
-    unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?').run(Date.now(), `helper:${pc.key}`));
+    // Only the report handler knows if setup succeeded. A refused profile must not look connected.
     return true;
   }
 
