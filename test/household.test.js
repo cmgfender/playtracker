@@ -1222,3 +1222,34 @@ test('Remember old games keeps a separate draft for each household member throug
   assert.equal((await alex.request('games')).total,0);
   assert.equal((await guest.request('games')).total,0);
 });
+
+test('a repeated unlock replaces only this member’s locked record on this screen', async t => {
+  const {alex,client,dir,restart}=await fixture(t);
+  const {me}=await alex.setup();
+  const other=client(), phone=client();
+  await alex.add(other);
+  await phone.act('unlock',owner);
+  const records=()=>{
+    const db=new DatabaseSync(path.join(dir,'members.db'),{readOnly:true});
+    try { return db.prepare('SELECT member,token IS NULL locked FROM devices').all(); }
+    finally { db.close(); }
+  };
+  await alex.act('switch');
+  await alex.act('unlock',sam);
+  await alex.act('lock');
+  await restart();
+  assert.equal((await alex.request('auth/status')).household.people.length,2);
+  for(let i=0;i<4;i++) {
+    await alex.act('unlock',owner);
+    assert.equal(records().filter(r=>r.member===me.id).length,2);
+    assert.equal(records().filter(r=>r.member!==me.id && r.locked).length,1);
+    await alex.act('lock');
+  }
+  await alex.act('unlock',sam);
+  assert.equal(records().length,4);
+  assert.equal((await phone.request('auth/status')).household.me.name,'Alex');
+  assert.equal((await other.request('auth/status')).household.me.name,'Sam');
+  await alex.act('privacy',{shared:false});
+  await alex.act('lock');
+  assert.deepEqual((await alex.request('auth/status')).household.people,[]);
+});
