@@ -1,7 +1,7 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { INTERRUPTED, parseAccount } from '../../services/sync.js';
-import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime } from '../../services/stats.js';
+import { SMALL, computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { destination } from '../../services/webhook.js';
@@ -111,20 +111,9 @@ export function register(r, app, ctx) {
     // (what only leads up to a part that is there already, as after a restart, is not worked out again: half a second)
     const known = legendsKept(db, settings, { named: true });
     const series = !known || !milestonesKept(db) || !extrasKept(db, { weekStartsOn: warm.weekStartsOn });
-    await inTurns([
-      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude', named: true }),
-      () => computeStats(db, { range: 'year', group: 'month', ...warm, named: true }),
-      ...(series ? [() => franchiseIndex(db)] : []),
-      () => milestones(db, { limit: 5, named: true }),
-      () => trophyCase(db, { named: true }),
-      () => secretShowcase(db),
-      () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
-      () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
-      () => yearRace(db, { estimates: warm.estimates }),
-      () => platformYears(db, { estimates: warm.estimates }),
-      () => timeMachine(db),
-      () => lookback(db),
-      // (Legends last, and its games only now: the parts above are worked out with that much more room)
+    // Legends needs the whole collection at once. On a small server build it
+    // before other summaries fill the heap, then release its working tables.
+    const legendSteps = [
       ...(known ? [] : [
         () => careerGames(db),
         () => topSeries(db),
@@ -135,7 +124,26 @@ export function register(r, app, ctx) {
       () => legendsShowcase(db, settings),
       // (every part above keeps its own answer: what they were worked from is most of a small server's memory)
       () => letGo(db, 'legends:members:', 'legends:core:', 'franchises:'),
-    ], c?.pause);
+    ];
+    // On a tight heap the secret trophy scan must finish before the series
+    // index is built. It needs no series data.
+    const secrets = () => secretShowcase(db);
+    const summarySteps = [
+      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude', named: true }),
+      () => computeStats(db, { range: 'year', group: 'month', ...warm, named: true }),
+      ...(series ? [() => franchiseIndex(db)] : []),
+      () => milestones(db, { limit: 5, named: true }),
+      () => trophyCase(db, { named: true }),
+      ...(!SMALL ? [secrets] : []),
+      () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
+      ...(SMALL ? [() => letGo(db, 'franchises:')] : []),
+      () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
+      () => yearRace(db, { estimates: warm.estimates }),
+      () => platformYears(db, { estimates: warm.estimates }),
+      () => timeMachine(db),
+      () => lookback(db),
+    ];
+    await inTurns(SMALL ? [...legendSteps, secrets, ...summarySteps] : [...summarySteps, ...legendSteps], c?.pause);
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();

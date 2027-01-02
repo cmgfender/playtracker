@@ -155,7 +155,9 @@ export function letGo(db, ...prefixes) {
 
 const MB = 1048576;
 // The pages worked out from all there is: each needs most of a very small server's memory for itself.
-const LARGE = /^\/api\/v1\/(showcase|legends|franchises|suggest|glance|homeassistant\/state|stats\/(milestones|findings|records|timeline|trophy-case))$/;
+// A game page calculates its place among all games. A year report also
+// visits the whole library, even though each URL names just one item.
+const LARGE = /^\/api\/v1\/(games\/[0-9]+|showcase|legends|franchises|suggest|glance|homeassistant\/state|stats\/(year\/[0-9]+|milestones|findings|records|timeline|trophy-case))$/;
 /**
  * On a server with too little memory for all its pages at once, before one is worked out: when what those before
  * it kept in memory would not leave it enough, all of that goes. Each of them fits, and together they do not. The
@@ -171,7 +173,9 @@ export function roomFor(db, pathname) {
   const size = c.size.get().n;
   const { limit, free } = memory();
   if (limit >= 31 * MB + 0.48 * size) return;
-  const need = (6 * MB + 0.3 * size) / (LARGE.test(pathname) ? 1 : 4);
+  // Browsing after a sync keeps more answers together than isolated requests.
+  // Leave headroom for the next query and its response even on ordinary pages.
+  const need = (6 * MB + 0.3 * size) / (LARGE.test(pathname) ? 1 : 2);
   if (free >= need || memory(true).free >= need) return;
   c.map = new Map(); c.parts = {};
   makeRoom();
