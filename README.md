@@ -37,7 +37,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | New | What it does |
 |---|---|
-| **GOG, Epic and other PC games** | **Vestigo PC Game Tool (Alpha)**, a small program on your Windows PC, Linux PC or Steam Deck, sends the hours your launchers keep. On Windows it can also time games from Battle.net, EA, Ubisoft, Riot and more. Set it up in **Accounts** ([what it reads and sends](docs/PLATFORMS.md)) |
+| **GOG, Epic and other PC games** | **Vestigo PC Game Tool (Alpha)**, a small program on your Windows PC, Linux PC or Steam Deck, sends the hours your launchers keep. On Windows it can also time games from Battle.net, EA, Ubisoft, Riot and more. Set it up in **Accounts** ([what it reads and sends](docs/PLATFORMS.md)). It is extremely experimental, and [feedback](https://github.com/cmgfender/playtracker/issues) is very welcome |
 | **Studio pages** | Developers have pages like series do. **Series** and **Developers** are tabs in the Library |
 | **A new Achievements page** | Your unlocks year by year, for one platform or all of them |
 | **What should I play?** | Understands more everyday requests, such as "low energy" or "nothing scary", and fits phones better |

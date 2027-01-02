@@ -30,7 +30,8 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - GOG, Epic and other PC games, studio pages, a new Achievements page and a clearer What should I play, with faster pages and syncs.&#xD;
 - Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
 #### PC games&#xD;
-- Vestigo PC Game Tool (Alpha) is a small program for your PC. It sends the hours GOG Galaxy, Heroic and Lutris already keep, and on Windows it can time games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft and no store. Set it up in Accounts, under GOG, Epic Games or PC games. You choose what it shares and can pause it. Check your first few sessions.&#xD;
+- Vestigo PC Game Tool (Alpha) is a small program for your PC. It sends the hours GOG Galaxy, Heroic and Lutris already keep, and on Windows it can time games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft and no store. Set it up in Accounts, under GOG, Epic Games or PC games. You choose what it shares and can pause it.&#xD;
+- The PC Game Tool is extremely experimental. Check your first few sessions, and please [send feedback](https://github.com/cmgfender/playtracker/issues), good or bad.&#xD;
 - GOG hours can also come once from a Galaxy, Heroic or Lutris file, with nothing to install.&#xD;
 #### Studios, series and search&#xD;
 - Developers have pages like series do: their best-known games, which you have played, what to play next and your hours over the years. Series and Developers are tabs in the Library, and Tidy up is a button beside them.&#xD;
