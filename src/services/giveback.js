@@ -5,6 +5,8 @@
 //
 // It needs node's --expose-gc (the image and `npm start` pass it); without it nothing is done.
 
+import { trimTitleCaches } from './titles.js';
+
 const MB = 1048576;
 // (asked for this way because the iPhone app's engine, which bundles this file, has no node:v8)
 const total = () => process.getBuiltinModule('node:v8').getHeapStatistics().total_heap_size;
@@ -35,6 +37,7 @@ export class GiveBack {
     const before = this.heap();
     if (before - this.left < this.grown) return false;
     const t0 = performance.now();
+    trimTitleCaches();
     // (last-resort: the empty pages go back to the system, where a plain collection keeps them for later)
     this.gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     this.at = now;
