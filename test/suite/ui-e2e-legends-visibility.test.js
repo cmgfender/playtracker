@@ -68,6 +68,8 @@ test('on a phone find a developer, explore play order and return to the director
   const find = page.locator('#dev-find');
   await find.fill('nowhere');
   assert.equal(await page.locator('#dev-cards a').count(),0);
+  await find.fill('planning and development');
+  assert.match(await page.locator('#dev-cards').innerText(),/Nintendo EPD/,'by another of its names');
   await find.fill('ePd');
   await page.locator('#dev-cards a').click();
   await page.locator('.sp-hero h1', { hasText: 'Nintendo EPD' }).waitFor();

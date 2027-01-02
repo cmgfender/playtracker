@@ -122,7 +122,7 @@ export async function developersPage(view, stale) {
   };
   const paint = () => {
     const want = plain(st.q.trim());
-    const list = r.items.filter((s) => !want || plain(s.name).includes(want));
+    const list = r.items.filter((s) => !want || [s.name, ...(s.aliases || [])].some((n) => plain(n).includes(want)));
     const by = SORTS.find((x) => x[0] === st.sort)[2];
     if (by) list.sort(by);
     const some = st.all || list.length <= PAGE + 6 ? list : list.slice(0, PAGE);
