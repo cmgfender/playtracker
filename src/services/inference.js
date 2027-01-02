@@ -856,6 +856,7 @@ function scaled(stretches, minutes) {
   });
 }
 
+const FEW = 8;
 /**
  * Shared per-day load across ALL games, so estimates from many games never pile up on the
  * same days (no "40 hours on Saturday" after importing a big library). Starts from tracked
@@ -863,18 +864,30 @@ function scaled(stretches, minutes) {
  */
 export function createDayLoad(db, batchIds, { dailyCap = 720 } = {}) {
   const map = new Map();
-  const rows = db.prepare(`SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0
-    AND NOT (estimated = 1 AND entry_id IN (SELECT value FROM json_each(?))) GROUP BY day`).all(JSON.stringify([...batchIds]));
-  for (const r of rows) map.set(r.day, r.m);
+  const ids = JSON.stringify([...batchIds]);
+  // A game or two is dated within a few years: read those as they are asked about, not all play there is.
+  const few = batchIds.length <= FEW;
+  const read = few ? new Set() : null;
+  const days = prepared(db, `SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0${few ? ' AND estimated IN (0, 1) AND day BETWEEN ? AND ?' : ''}
+    AND NOT (estimated = 1 AND entry_id IN (SELECT value FROM json_each(?))) GROUP BY day`);
+  if (!few) for (const r of days.all(ids)) map.set(r.day, r.m);
+  const on = (day) => {
+    const year = few && day.slice(0, 4);
+    if (few && !read.has(year)) {
+      read.add(year);
+      for (const r of days.all(`${year}-01-01`, `${year}-12-31`, ids)) map.set(r.day, r.m);
+    }
+    return map.get(day) || 0;
+  };
   // (asked for the same days again for every game)
   const calendar = dayCalendar();
   return {
     nextDay: calendar.next,
-    room: (t) => Math.max(0, dailyCap - (map.get(calendar.name(t)) || 0)),
+    room: (t) => Math.max(0, dailyCap - on(calendar.name(t))),
     add: (chunks) => {
       // spread exactly as the chart rollups will spread the estimate rows
       for (const c of chunks) {
-        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end }, undefined, undefined, calendar)) map.set(k, (map.get(k) || 0) + m);
+        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end }, undefined, undefined, calendar)) map.set(k, on(k) + m);
       }
     },
   };
