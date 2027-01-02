@@ -22,3 +22,13 @@ A qualifying game can move one place among close matches. Protect saved choices,
 These are seeded comparisons in one synthetic fixture. They do not establish that real players choose or enjoy more of the suggestions. No suggestion moved more than one place in that fixture. Matching games kept identical forecasts and fit scores. A separate fixture rejected even a small reduction in a known forecast. Additional cases covered a change of preference, missing history, future purchases, a uniform library and a stale pattern.
 
 The pattern calculation alone took about 59 ms cold and averaged under 0.01 ms for 1,000 cached reads on a local fixture with 20,000 games and 200,000 sessions. These are measurements of one run. This is separate from the time to load the whole page.
+
+## Follow-up with different histories
+
+The first version could promote an evening pick based only on mornings. The revised rule needs evidence for the current time of day in both periods, and at least one match in the last three qualifying starts. All 90 isolated checks and 182 combined checks passed after the change.
+
+The broader comparison used seven kinds of synthetic histories, 24 libraries each and 32 seeds per library. This gave 5,376 paired lists. Ratings and subsequent choices were held outside the picker. The change left all lists alone for stale histories, a change of pattern visible in the records, an evenly tagged catalog and a shift to a different time of day.
+
+For stable histories, 266 of 768 first picks appeared among the following month's simulated starts, compared with 208 previously. An unannounced reversal with no sign in the available history went the other way, 396 compared with 449. These counts include repeated seeds on the same libraries. They measure coverage and cannot tell whether a player accepted a suggestion.
+
+On the stable histories 174 of 744 distinct games had paired predictions and a later rating. Mean absolute error stayed at 0.49 stars in both orders. 54 came within 0.30 stars and 12 missed by at least one star. The change affects choice order only. Neither set of synthetic numbers predicts real-world accuracy.

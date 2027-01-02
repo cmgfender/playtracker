@@ -17,7 +17,10 @@ test('only repeated choices beyond the available supply count, with separate evi
   const items = history();
   assert.equal(startPattern(items, NOW).get('Puzzle').hits, 12);
   assert.equal(startPattern(items, NOW).get('Puzzle').when, 'in the morning');
-  assert.equal(startPattern(items, NOW + 8 * 3_600_000).get('Puzzle').when, '');
+  assert.equal(startPattern(items, NOW + 8 * 3_600_000), null, 'a morning-only habit does not drive evening picks');
+  const spread = items.map((w, i) => w.at && i % 2 ? { ...w, at: w.at + 8 * 3_600_000 } : w);
+  assert.equal(startPattern(spread, NOW + 8 * 3_600_000).get('Puzzle').when, '', 'both periods support an all-day pattern');
+  assert.equal(startPattern(history((i) => i < 9), NOW), null, 'the last three choices disagree with the older habit');
   assert.equal(startPattern(items, NOW + 365 * DAY), null, 'stale habit');
   assert.equal(startPattern(items.slice(1), NOW), null);
   for (const matches of [(i) => i < 6, (i) => i >= 6, (i) => i % 3 === 0]) assert.equal(startPattern(history(matches), NOW), null);

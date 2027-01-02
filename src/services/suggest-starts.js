@@ -67,6 +67,9 @@ export function startPattern(items, now) {
   const n = sample.length;
   if (n < ENOUGH || now - sample[n - 1].at > 180 * DAY || sample[n - 1].at - sample[0].at < 30 * DAY) return null;
   const halves = [sample.slice(0, n >> 1), sample.slice(n >> 1)];
+  // Sparse timing evidence can support a general pattern only when it also
+  // occurred at the current time in both periods.
+  const recent = sample.slice(-3);
   const rates = halves.map((half) => {
     const tags = new Map();
     for (const w of half) for (const t of w.tags) tags.set(t, (tags.get(t) || 0) + 1);
@@ -97,7 +100,8 @@ export function startPattern(items, now) {
       const { hits, expected } = counts.get(tag);
       return (hits - expected) / (halves[i].length + 6);
     }));
-    if (strength < 0.12) continue;
+    if (strength < 0.12 || !recent.some((w) => w.tags.has(tag))) continue;
+    if (!sameTime && !halves.every((half) => half.some((w) => part(w.at) === when && w.tags.has(tag)))) continue;
     const hits = rates[0].get(tag).hits + rates[1].get(tag).hits;
     result.set(tag, { strength, hits, total: n, when: sameTime ? when : '' });
   }
