@@ -773,7 +773,7 @@ Expert, 100%, Calendar, Clock, Credits, Crossovers, Dares, Devotion, Hardware, P
 
 </details>
 
-**Achievements**, the other tab, holds the ones from your platforms: totals for each platform, the latest, the rarest, the games closest to 100%, and your platinums.
+**Achievements**, the other tab, holds the ones from your platforms: your unlocks year by year, how far you get in the games you start, the latest, the rarest, the games closest to 100%, and your platinums. Pick a platform at the top to see it alone, or a year's bar to list what you unlocked that year.
 
 ### 20. Find any game in a big library
 

@@ -68,10 +68,17 @@ export function register(r, app, ctx) {
     if (!ys.includes(cur) && c.query.played !== 'true') ys.unshift(cur);
     return ys;
   }, { summary: 'Years that have play data, newest first, and this year', query: { played: 'true leaves this year out until it has play' } });
-  r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
+  r.get('/api/v1/achievements/overview', (c) => {
+    const limit = clamp(c.query.limit, 12, 1, 50);
+    const platform = platformParam(c.query);
+    const year = c.query.year ? Number(c.query.year) : null;
+    if (year != null && !(Number.isInteger(year) && year >= 1970 && year <= 2999)) throw new HttpError(400, 'year must be a year, as in 2026');
+    // (the last 30 days move with the clock, not only with a write: an answer stands for its day)
+    return memo(db, `ach-overview:${limit}:${platform || ''}:${year || ''}:${new Date().toDateString()}`, () => achievementOverview(db, { limit, platform, year }));
+  }, {
     summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
-    query: { limit: 'list length (default 12, max 50)' },
-    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, platforms, total, platinum, completed_at }] (one a game) }',
+    query: { limit: 'list length (default 12, max 50)', platform: 'one platform (steam, xbox, psn…); platforms still lists every one', year: 'recent is that year\'s latest unlocks (YYYY)' },
+    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, games_unlocked, completed, average (percent, over the games with an unlock), rare (under 10% of players), undated, last_30_days }, platforms: [...], years: [{ year, unlocked }], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, platforms, total, platinum, completed_at }] (one a game) }',
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');

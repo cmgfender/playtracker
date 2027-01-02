@@ -57,6 +57,38 @@ describe('achievements across games', () => {
     assert.ok(o.recent[0].game_id && o.recent[0].title, 'each unlock names its game');
   });
 
+  test('by year, rare, the last 30 days and the average of the games started', async () => {
+    const o = await h.get('/achievements/overview');
+    assert.deepEqual(o.years, [{ year: 2026, unlocked: 27 }]);
+    assert.equal(o.totals.undated, 0);
+    assert.equal(o.totals.average, Math.round(((100 + 90 + 75) / 3) * 10) / 10);
+    assert.equal(o.totals.last_30_days, 27);
+    assert.equal(o.totals.rare, 0);
+    h.db.prepare("UPDATE achievements SET unlocked_at = ?, rarity = 4 WHERE name = 'c 0'").run(new Date(2019, 0, 1).getTime());
+    h.db.prepare("UPDATE achievements SET unlocked_at = ? WHERE name = 'c 1'").run(new Date(2019, 11, 31, 23, 59).getTime());
+    h.db.prepare("UPDATE achievements SET unlocked_at = NULL WHERE name = 'c 2'").run();
+    const p = await h.get('/achievements/overview?year=2019');
+    assert.deepEqual(p.years, [{ year: 2019, unlocked: 2 }, { year: 2026, unlocked: 24 }]);
+    assert.deepEqual([p.totals.undated, p.totals.rare, p.totals.last_30_days, p.totals.unlocked], [1, 1, 24, 27]);
+    assert.deepEqual(p.recent.map((x) => x.name), ['c 1', 'c 0'], 'both ends of the year, and no other year');
+    assert.equal((await h.call('GET', '/achievements/overview?year=abc')).status, 400);
+  });
+
+  test('one platform: its own totals and lists, every platform still named', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'Other', config: {} });
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'z', title: 'Elsewhere', playtime_minutes: 60, last_played_at: NOW - DAY }] });
+    const e = h.db.prepare("SELECT id FROM entries WHERE account_id = ? AND ext_id = 'z'").get(acc.id).id;
+    storeAchievements(h.db, e, [0, 1].map((i) => ({ id: `z${i}`, name: `z ${i}`, unlocked: i === 0, unlocked_at: i ? null : NOW - DAY, rarity: 3 })), { complete: true });
+    h.db.prepare("UPDATE entries SET platform = 'gog', ach_v = ?, ach_at = ? WHERE id = ?").run(ACH_VERSION, NOW, e);
+    const all = await h.get('/achievements/overview');
+    const one = await h.get('/achievements/overview?platform=gog');
+    assert.equal(all.totals.unlocked, 28);
+    assert.deepEqual(one.platforms, all.platforms);
+    assert.deepEqual([one.totals.unlocked, one.totals.total, one.totals.games, one.totals.average, one.totals.rare, one.totals.last_30_days, one.totals.completed], [1, 2, 1, 50, 1, 1, 0]);
+    assert.deepEqual([one.recent, one.rarest, one.closest, one.completed].map((l) => l.map((x) => x.title)), [['Elsewhere'], ['Elsewhere'], ['Elsewhere'], []]);
+    assert.deepEqual(one.years, [{ year: 2026, unlocked: 1 }]);
+  });
+
   test('an empty library: zeros and empty lists, not an error', async () => {
     const e = await startApp();
     try {
