@@ -12,6 +12,7 @@ import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
 import { assumedSql } from '../../services/assumed.js';
+import { normalizeTitle } from '../../services/titles.js';
 import { accountLabelSql } from '../../services/accountnames.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
@@ -335,6 +336,20 @@ export const flag = (v) => (v === true || v === 'true' || v === 1 || v === '1' ?
 export const MAX_PLAYTIME_MIN = 100 * 366 * 1440; // a hundred years
 // search text for `LIKE ? ESCAPE '\'`: % and _ are literal characters, not wildcards
 export const likeText = (s) => `%${String(s).replace(/[\\%_]/g, '\\$&')}%`;
+/**
+ * A game's title holds these words, as { sql, args }: also with spaces and marks left out on both sides, so "majoras"
+ * finds "Majora’s Mask" and "nier automata" finds "NieR:Automata". A _ or % is meant as typed, so such
+ * words are looked for only as they are. g: the alias games go by in the query.
+ */
+export function titleHas(q, g = 'g') {
+  if (/[_%]/.test(q)) return { sql: `${g}.title LIKE ? ESCAPE '\\'`, args: [likeText(q)] };
+  const has = (column, words) => ({ sql: `${column} LIKE ? ESCAPE '\\'`, arg: likeText(words) });
+  const plain = normalizeTitle(q);
+  const squashed = plain.replace(/ /g, '');
+  const ways = [has(`${g}.title`, q), has(`${g}.norm_title`, plain),
+    ...(squashed.length >= 3 ? [has(`REPLACE(${g}.norm_title, ' ', '')`, squashed)] : [])];
+  return { sql: `(${ways.map((w) => w.sql).join(' OR ')})`, args: ways.map((w) => w.arg) };
+}
 /** toTime() of a body field; a value that is given but is not a time is a 400, never "no time". */
 export function timeField(b, k) {
   const t = toTime(b[k]);

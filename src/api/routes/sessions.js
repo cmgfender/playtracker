@@ -21,7 +21,7 @@ import { playedOn } from '../../services/playedon.js';
 import { checkTracked } from '../../services/playthroughs.js';
 import { familyOf } from '../../services/platforms.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes, toTime, fmtMinutes as fmtMins } from '../../util.js';
-import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, titleHas, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 export function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
@@ -313,7 +313,10 @@ export function register(r, app, ctx) {
     if (q.sync_id) { where.push('s.sync_id = ?'); args.push(toInt(q.sync_id)); }
     if (q.from) { where.push('s.sort_time >= ?'); args.push(dayBound(q.from, false)); }
     if (q.to) { where.push('COALESCE(s.started_at, s.window_start, s.window_end) <= ?'); args.push(dayBound(q.to, true)); }
-    if (q.q) { where.push("s.entry_id IN (SELECT e2.id FROM entries e2 JOIN games g2 ON g2.id = e2.game_id WHERE g2.title LIKE ? ESCAPE '\\')"); args.push(likeText(q.q)); }
+    if (q.q) {
+      const named = titleHas(q.q, 'g2');
+      where.push(`s.entry_id IN (SELECT e2.id FROM entries e2 JOIN games g2 ON g2.id = e2.game_id WHERE ${named.sql})`); args.push(...named.args);
+    }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const limit = Math.min(1000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);

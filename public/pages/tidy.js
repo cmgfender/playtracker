@@ -1,4 +1,4 @@
-import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges, stillWanted } from '../app.js';
+import { esc, searchText, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges, stillWanted } from '../app.js';
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, REVIEW_PAGE_SIZE, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
@@ -118,13 +118,12 @@ export async function tidyPage(view, stale) {
 function bindSearch(view) {
   const q = view.querySelector('#tidy-q'); const out = view.querySelector('#tidy-hits');
   let names = null; let t = 0;
-  const fold = value => value.normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   const show = async () => {
-    const s = fold(q.value);
+    const s = searchText(q.value);
     if (s.length < 2) { out.hidden = true; return; }
     names ||= await api('/games/names').then((r) => r.items || r).catch(() => []);
-    if (s !== fold(q.value)) return;
-    const hits = names.filter(g=>fold(g.title || '').includes(s)).sort((a,b)=>Number(fold(b.title)===s)-Number(fold(a.title)===s)).slice(0,8);
+    if (s !== searchText(q.value)) return;
+    const hits = names.filter(g=>searchText(g.title || '').includes(s)).sort((a,b)=>Number(searchText(b.title)===s)-Number(searchText(a.title)===s)).slice(0,8);
     out.hidden = false;
     out.innerHTML = hits.map((g) => `<a class="item" href="/librarian/checkup/game/${g.id}" data-link>${cover({ title: g.title, cover_url: g.cover_url, id: g.id })}<span class="grow ttl ellipsis">${esc(g.title)}</span>${icon('chevR', 'ic-16')}</a>`).join('') || '<p class="small muted" style="padding:10px 0">No game by that name.</p>';
   };
@@ -187,7 +186,6 @@ export async function checkPage(view, id, stale) {
   let wide = false;
   // what one tap can pick: every suggested status, every recorded date (a likely date is a guess, looked at page by page)
   const every = () => (statuses ? filtered : fill ? filtered.filter(x=>x.sure) : []);
-  const fold = text => String(text || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   view.innerHTML = heading + `<div class="check-desk">
     <div class="card check-controls" ${single?'hidden':''}>
       <div class="check-search"><input type="search" class="input" aria-label="Search these games" placeholder="${id==='gone'?'Game or account':'Search these games'}" maxlength="120"><button type="button" class="btn sm" data-filters aria-expanded="false" aria-controls="check-options">Filters</button></div>
@@ -254,8 +252,8 @@ export async function checkPage(view, id, stale) {
     q('[data-filters]').textContent = active.length ? 'Filters ('+active.length+')' : 'Filters';
     q('.check-active').hidden = !active.length;
     q('.check-active span').textContent = active.join(' · ');
-    const term = fold(search.value);
-    filtered = items.filter(x=>(!term || fold(findingName(id,x)).includes(term)) && (!account || x.why.account_name===account) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
+    const term = searchText(search.value);
+    filtered = items.filter(x=>(!term || searchText(findingName(id,x)).includes(term)) && (!account || x.why.account_name===account) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
     if (sort==='az' || sort==='za') filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true})*(sort==='az'?1:-1));
     if (sort==='recent' || sort==='early') filtered.sort((a,b)=>!date(a)-!date(b) || date(a).localeCompare(date(b))*(sort==='early'?1:-1));
     offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
