@@ -128,7 +128,7 @@ describe('nothing moves once it is on screen', UI, () => {
   });
 
   // from one page of a section to the next: what each says below its title is longer or shorter
-  const SECTION_PAGES = [['/library', '/librarian'], ['/stats', '/sessions'], ['/milestones', '/achievements'], ['/you', '/insights', '/legends', '/wrapped/' + new Date().getFullYear()]];
+  const SECTION_PAGES = [['/library', '/franchises', '/legend/developers/all', '/librarian'], ['/stats', '/sessions'], ['/milestones', '/achievements'], ['/you', '/insights', '/legends', '/wrapped/' + new Date().getFullYear()]];
   const goTo = async (page, path) => {
     await page.evaluate(async (to) => { (await import('/app.js')).navigate(to, { root: true }); }, path);
     await page.waitForFunction((to) => location.pathname === to && document.querySelector('#view:not([hidden]) .subnav [aria-current]'), path);

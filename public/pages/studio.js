@@ -102,8 +102,7 @@ export async function developersPage(view, stale) {
   if (stale()) return;
   setTitle('Developers');
   const known = r.items.filter((s) => s.mainline).length;
-  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
-    <div class="page-h"><div><h1>Developers</h1><p>${r.items.length ? `${plural(r.items.length, 'studio')} behind your games${known ? ` · ${known} well-known, with ${known === 1 ? 'its' : 'their'} best-known games` : ''}. A game made together is under each studio that made it.` : 'The people who made your games.'}</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Developers</h1><p>${r.items.length ? `${plural(r.items.length, 'studio')} behind your games${known ? ` · ${known} well-known, with ${known === 1 ? 'its' : 'their'} best-known games` : ''}. A game made together is under each studio that made it.` : 'The people who made your games.'}</p></div></div>
     ${r.items.length ? '' : `<div class="card">${emptyState('grid', 'No studios yet', 'They appear with your games: once a game is matched on IGDB, the studio that made it shows up here.', `<a class="btn primary" href="/library" data-link>${icon('library')}Go to Library</a>`)}</div>`}
     <div class="row wrap" style="gap:10px;margin:0 0 14px"${r.items.length ? '' : ' hidden'}>
       <div class="search grow" style="max-width:360px">${icon('search')}<input class="input" id="dev-find" placeholder="Search studios" aria-label="Search studios"></div>

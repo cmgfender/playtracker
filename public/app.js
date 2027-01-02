@@ -396,6 +396,7 @@ const P = {
   offline: '<path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 4.2-2.4M19 12.9a10 10 0 0 0-2.3-1.6M1.4 9a15 15 0 0 1 4.5-2.9M22.6 9A15 15 0 0 0 10.7 5.1M12 20h.01"/>',
   // Insights: a trend over an axis (Stats is plain bars)
   insights: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/>',
   user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4a7 7 0 0 1 11.6 0"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>',
@@ -1332,10 +1333,10 @@ export const state = { needLogin: false, authEnabled: false, settings: null, syn
  */
 const NAV = [
   { path: '/', label: 'Today', icon: 'home', tab: true, group: 'Track' },
-  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', pip: 'dupes', match: /^\/(library|librarian|game\/)/ },
+  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', pip: 'dupes', match: /^\/(library|librarian|game\/|franchise|legends\/series|legend\/(series|developers?)\/)/ },
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
-  { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
+  { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends$|legend\/(?!(?:series|developers?)\/)|wrapped)/ },
   { path: '/captures', label: 'Captures', icon: 'captures', group: 'Track', server: true, info: 'captures' },
   // On a wide screen Settings is the one entry below the pages: accounts and the system tools are rows of
   // its list (pages/settings.js), so the sidebar names where you go every day and one way to everything else.
@@ -1458,18 +1459,23 @@ const navActive = (p, path) => {
  */
 const SECTIONS = [
   // (Tidy up keeps its first address, /librarian: bookmarks and links to it still work)
-  { label: 'Library', match: /^\/(library|librarian)$/, items: () => [['/library', 'Games', /^\/library$/], ['/librarian', 'Tidy up<span class="badge accent hide" id="dupe-badge"></span>', /^\/librarian$/]] },
+  // `tool`: work to do on what the tabs show. Not one of them, so it stands apart and looks like a button
+  { label: 'Library', match: /^\/(library|librarian|franchises|legends\/series|legend\/developers\/all)$/,
+    items: () => [['/library', 'Games', /^\/library$/], ['/franchises', 'Series', /^\/(franchises|legends\/series)$/], ...(shows('genres') ? [['/legend/developers/all', 'Developers', /^\/legend\/developers\/all$/]] : [])],
+    tool: ['/librarian', `${icon('wrench')}Tidy up<span class="badge accent hide" id="dupe-badge"></span>`] },
   { label: 'Trophies', match: /^\/(milestones|achievements)$/, items: () => [['/milestones', 'Trophy case', /^\/milestones$/], ...(shows('achievements') ? [['/achievements', 'Achievements', /^\/achievements$/]] : [])] },
   { label: 'Activity', match: /^\/(stats|sessions)$/, items: () => [['/stats', 'Charts', /^\/stats$/], ['/sessions', 'Sessions', /^\/sessions$/]] },
-  { label: 'You', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
-    ['/legends', 'Legends', /^\/(legends|legend\/|franchise)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, window.vestigoApp ? 'Year' : 'Year in review', /^\/wrapped/]] },
+  { label: 'You', match: /^\/(you|insights|legends$|legend\/(?!(?:series|developers?)\/)|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
+    ['/legends', 'Legends', /^\/legends?(\/|$)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, window.vestigoApp ? 'Year' : 'Year in review', /^\/wrapped/]] },
 ];
 /** The section bar for path `p`, or ''. */
 function sectionBar(p) {
   const sec = SECTIONS.find((x) => x.match.test(p));
   const items = sec?.items() || [];
   if (items.length < 2) return '';
-  return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${items.map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${re.test(p) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></nav>`;
+  const here = (on) => (on ? ' aria-current="page"' : '');
+  const tool = sec.tool ? `<a class="btn subnav-tool" href="${sec.tool[0]}" data-link${here(p === sec.tool[0])}>${sec.tool[1]}</a>` : '';
+  return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${items.map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${here(re.test(p))}>${label}</a>`).join('')}</div>${tool}</nav>`;
 }
 
 /**
@@ -1549,7 +1555,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', secrets: 'Secret trophies', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', secrets: 'Secret trophies', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', developers: 'Developers', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   captures: 'Captures', month: 'Month in review', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
@@ -1569,6 +1575,7 @@ const ROUTES = [
   [/^\/milestones$/, 'milestones'],
   [/^\/achievements$/, 'achievements'],
   [/^\/legends$/, 'legends'],
+  [/^\/legend\/developers\/all$/, 'developers'], // (before a legend: the list of studios)
   [/^\/legend\/([a-z]+)\/([^/]+)$/, 'legend'],
   [/^\/legends\/series$/, 'franchises'],
   [/^\/franchises$/, 'franchises'], // (before Legends: the list of series, and a series)
@@ -1620,7 +1627,7 @@ const SKELETONS = {
   settings: () => `${sk('100%', 42, 'margin-bottom:22px')}${skCard(skRows(3, sk(30, 30))).repeat(3)}`,
   default: () => skCard(`${sk(150, 16)}${skRows(5, sk(34, 34))}`),
 };
-Object.assign(SKELETONS, { month: SKELETONS.wrapped, legends: SKELETONS.franchises, legend: SKELETONS.franchise, more: SKELETONS.settings, you: SKELETONS.insights });
+Object.assign(SKELETONS, { month: SKELETONS.wrapped, legends: SKELETONS.franchises, developers: SKELETONS.franchises, legend: SKELETONS.franchise, more: SKELETONS.settings, you: SKELETONS.insights });
 /** A page's loading shape without its title: for the part of a page that is still on its way. */
 export const loadingShape = (name) => `<div class="sk" aria-hidden="true" inert>${SKELETONS[name]()}</div>`;
 /** `p`: the address. The page's tabs stand where they will be (above its name; in the app, under it). */
@@ -1771,9 +1778,11 @@ function waitForServer() {
 
 // ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
-const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
+const ROOT_VIEWS = new Set(['dashboard', 'library', 'franchises', 'developers', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { secrets: '/milestones', tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
+const PARENT = { secrets: '/milestones', tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
+/** The same for the page on screen: a series or a studio goes back to its own list in Library, not to Legends. */
+const parentPage = () => (/^\/legend\/series\//.test(current()) ? '/franchises' : /^\/legend\/developer\//.test(current()) ? '/legend/developers/all' : PARENT[state.view]) || '/more';
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1782,11 +1791,11 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/milestones': 'Trophy case', '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
+const PARENT_LABEL = { '/milestones': 'Trophy case', '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legend/developers/all': 'Developers', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
-  const t = n > 0 ? tabStacks[history.state?.tab]?.[n - 1]?.t : PARENT_LABEL[PARENT[state.view] || '/more'];
+  const t = n > 0 ? tabStacks[history.state?.tab]?.[n - 1]?.t : PARENT_LABEL[parentPage()];
   return t && t.length <= 12 ? t : 'Back';
 }
 /** In the iOS app: a page below a tab's first page (Back in the bar; no section chips or in-page Back). */
@@ -1852,7 +1861,7 @@ function watchTitle(bar, title, pushed, view = null) {
 
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
-  if ((history.state?.n || 0) > 0) backTo(history.state.n - 1); else navigate(PARENT[state.view] || '/more', { root: true, back: true });
+  if ((history.state?.n || 0) > 0) backTo(history.state.n - 1); else navigate(parentPage(), { root: true, back: true });
 }
 
 let tapGone;
@@ -3116,7 +3125,9 @@ const PAGES = () => [
   ...(state.runtime === 'ios' ? [] : [{ label: 'Release notes', icon: 'book', href: '/system?release-notes', sub: 'System', kw: 'server version updates changelog changes what’s new' }]),
   { label: 'Hide or delete a game', icon: 'library', href: '/library', sub: 'Open the game, then Fix this game', kw: 'remove delete hide get rid erase unwanted wrong games' },
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Tidy up', kw })),
-  { label: 'Tidy up', icon: 'book', href: '/librarian', sub: 'Library', kw: 'librarian repair fix clean' },
+  { label: 'Tidy up', icon: 'wrench', href: '/librarian', sub: 'Library', kw: 'librarian repair fix clean' },
+  { label: 'Series', icon: 'grid', href: '/franchises', sub: 'Library', kw: 'franchises franchise' },
+  ...(shows('genres') ? [{ label: 'Developers', icon: 'grid', href: '/legend/developers/all', sub: 'Library', kw: 'studios studio makers' }] : []),
   // the pages inside Activity and You
   ...[['Activity', 'stats', '/stats', 'Activity', 'stats charts'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Trophy case', 'trophy', '/milestones', 'Trophies', 'milestones'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends'],
