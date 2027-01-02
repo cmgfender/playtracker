@@ -34,7 +34,7 @@ import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { timerPlaying } from './services/timer.js';
-import { Auth, keyGiven, parseCookies } from './auth.js';
+import { Auth, HELPER_PATH, keyGiven, parseCookies } from './auth.js';
 import { Household } from './household.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
@@ -97,7 +97,7 @@ function codeId() {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.ps1': 'text/plain; charset=utf-8', '.py': 'text/plain; charset=utf-8',
 };
 
 /** Accept-Encoding allows `coding` (RFC 9110 §12.5.3: q=0 means "not acceptable"; a named coding overrides *). */
@@ -544,11 +544,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const who = grant?.who || auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) {
       await discardRejectedUpload(req, res);
+      // (said apart from a password asked for: only then does the helper on the PC remove itself)
+      if (who.via === 'token' && pathname === HELPER_PATH) return sendJson(req, res, 401, { error: 'This PC was disconnected in Vestigo', details: { code: 'key_ended' } });
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
+    if (who.via === 'token' && who.scope === 'helper' && pathname !== HELPER_PATH) return sendJson(req, res, 403, { error: 'This key is for the GOG and Epic helper only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our
@@ -723,7 +726,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
   function metrics(req, res, url, wrongHost, grant) {
     const who = grant?.who || auth.identify(req, parseCookies(req.headers.cookie), url);
-    if (grant && who.via === 'token' && !['full', 'read'].includes(who.scope)) { res.writeHead(403); return res.end('Forbidden'); }
+    if (who.via === 'token' && (who.scope === 'helper' || (grant && !['full', 'read'].includes(who.scope)))) { res.writeHead(403); return res.end('Forbidden'); }
     if (!who.ok) { res.writeHead(401); return res.end('Unauthorized'); }
     if (wrongHost && who.via !== 'token') return refuseHost(req, res, false);
     const l = lifetime(db);

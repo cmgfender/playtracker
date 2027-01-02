@@ -32,6 +32,7 @@ import { register as accountsRoutes } from './routes/accounts.js';
 import { register as settingsRoutes } from './routes/settings.js';
 import { register as reportingRoutes } from './routes/reporting.js';
 import { register as homeAssistantRoutes } from './routes/homeassistant.js';
+import { register as galaxyRoutes } from './routes/galaxy.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
@@ -222,6 +223,7 @@ export function registerRoutes(r, app) {
   transferRoutes(r, app, ctx);
   reportingRoutes(r, app);
   homeAssistantRoutes(r, app, ctx);
+  galaxyRoutes(r, app, ctx);
   historyRoutes(r, app, ctx);
   librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);

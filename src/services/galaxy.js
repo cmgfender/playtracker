@@ -70,7 +70,7 @@ export function galaxy(db, before) {
     const platform = storeOf(key);
     const twin = platform === 'xbox' ? rows.find((r) => r.platform === 'xbox' && normalizeTitle(r.title) === normalizeTitle(title)) : null;
     if (twin) { twin.playtime_minutes = Math.max(twin.playtime_minutes, Math.round(g.minutes)); if (g.last > (twin.last_played ?? '')) twin.last_played = g.last; continue; }
-    rows.push({ title, platform, playtime_minutes: Math.round(g.minutes), last_played: g.last, hidden: hidden.has(key) || undefined, rating: about.myRating > 0 && about.myRating <= 5 ? about.myRating * 2 : undefined });
+    rows.push({ release: key, title, platform, playtime_minutes: Math.round(g.minutes), last_played: g.last, hidden: hidden.has(key) || undefined, rating: about.myRating > 0 && about.myRating <= 5 ? about.myRating * 2 : undefined });
   }
   return { rows, left_out: unnamed, person: markOf(me.id), notes: [
     ...(unnamed ? [`${unnamed} played ${unnamed === 1 ? 'game has' : 'games have'} no name in Galaxy, so ${unnamed === 1 ? 'it was' : 'they were'} left out.`] : []),
