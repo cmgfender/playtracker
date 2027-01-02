@@ -876,7 +876,7 @@ test('what the unlocks earned is kept through play, and follows every change to 
   for (const a of examples.uSpotless) record(h,a);
   let reads = 0;
   const { prepare } = h.db;
-  h.db.prepare = sql => { if (/FROM achievements a /.test(sql)) reads++; return prepare.call(h.db, sql); };
+  h.db.prepare = sql => { if (/FROM achievements NOT INDEXED/.test(sql)) reads++; return prepare.call(h.db, sql); };
   const reread = what => { const before = reads; const found = h.found('uSpotless'); return [what, reads > before, !!found]; };
   assert.deepEqual(reread('first'), ['first', true, true]);
   h.play(2,'2026-05-01');

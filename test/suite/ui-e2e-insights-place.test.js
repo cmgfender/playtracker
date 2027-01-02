@@ -99,6 +99,31 @@ describe('Insights stays put', UI, () => {
     });
   }
 
+  test('a section button on a busy computer: the scroll there ends at the section, not past it', UI, async () => {
+    const h = await open(DESKTOP, { motion: true });
+    const { page } = h;
+    try {
+      await settled(page);
+      const heading = () => page.locator('#ins-h-findings').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      const from = await heading();
+      await page.evaluate(() => { // the page is held up for longer than the scroll is waited for, again and again
+        document.querySelector('[data-jump="findings"]').click();
+        let n = 0;
+        const busy = () => { const t = performance.now(); while (performance.now() - t < 145); if (++n < 12) setTimeout(busy, 0); else window.calm = true; };
+        busy();
+      });
+      await page.waitForFunction(() => window.calm);
+      await page.waitForTimeout(700);
+      await settled(page);
+      const top = await heading();
+      assert.ok(top < from && top >= 0, `the heading is in sight: ${top}, was ${from}`);
+      await page.locator('[data-jump="findings"]').evaluate((b) => b.click());
+      await page.waitForTimeout(700);
+      await settled(page);
+      near(top, await heading(), 'the same place as on a quiet one');
+    } finally { await h.close(); }
+  });
+
   test('a page scrolled by hand on the way to a section is left where the hand put it', UI, async () => {
     const h = await open(DESKTOP);
     const { page } = h;
