@@ -150,7 +150,7 @@ export async function franchises(view, stale) {
   };
   const paint = () => {
     const want = searchText(st.q);
-    const list = r.items.filter((f) => (!want || searchText(f.name).includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
+    const list = r.items.filter((f) => (!want || [f.name, ...f.aliases].some((n) => searchText(n).includes(want))) && (!st.only || (st.only === 'curated') === f.curated));
     const by = SORTS.find((x) => x[0] === st.sort)[2];
     if (by) list.sort(by);
     // a big library has hundreds of series (a 75,000px page on a phone): the most played first, the rest on request

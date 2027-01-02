@@ -246,8 +246,8 @@ export function register(r, app, ctx) {
   r.get('/api/v1/franchises', (c) => franchiseList(db, { q: String(c.query.q || ''), limit: clamp(c.query.limit, 500, 1, 2000) }), {
     summary: 'Franchises with games of yours, most played first: the big ones curated (every main entry in release order, the ones you do not own too, in eras, with remakes, remasters and re-releases linked to the games they are versions of), the rest from IGDB and the titles',
     tag: 'stats',
-    query: { q: 'name contains', limit: 'max 2000 (default 500)' },
-    returns: '{ total, curated, known (how many curated ones there are), launch_days (games you were there for on launch day), items: [{ id, name, curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
+    query: { q: 'name contains, or one of its other names (GTA)', limit: 'max 2000 (default 500)' },
+    returns: '{ total, curated, known (how many curated ones there are), launch_days (games you were there for on launch day), items: [{ id, name, aliases: [its other names], curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
       + 'mainline: { total, owned, played, in_played, played_in, finished } | null (curated only; owned in any version, played as itself, a remake or a remaster; in_played: main games only in a collection you played, whose titles are played_in), '
       + 'next: { title, year, kind, game_id, owned, via (the version or collection you have it in), play_as: { title, year, kind } | null (a version of it you could play, when you have none), earlier (none after your latest: the closest before it) } | null, '
       + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most), '
