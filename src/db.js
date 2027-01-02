@@ -10,6 +10,7 @@ import { FIRST_DATE } from './util.js';
 import { SMALL } from './services/small.js';
 import { lastCheck, checked } from './services/filecheck.js';
 import { env } from './env.js';
+import { trackHoldings } from './services/holdings.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
 export const MIGRATIONS = [
@@ -655,6 +656,7 @@ export function openDb(file, { version = null } = {}) {
   INSERT OR IGNORE INTO remember_draft(id,revision) VALUES(1,lower(hex(randomblob(16))));`);
   db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
   trackPlay(db);
+  trackHoldings(db);
   return db;
 }
 

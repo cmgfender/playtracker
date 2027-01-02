@@ -10,7 +10,8 @@ import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
-import { memo, holdingMemo } from '../../services/stats.js';
+import { memo } from '../../services/stats.js';
+import { holdingsReader } from '../../services/holdings.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -43,23 +44,8 @@ export function register(r, app, ctx) {
   const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
   // Only data unlink would remove belongs in its confirmation. A session
   // note can change without affecting totals. A game note survives unlinking.
-  // Group in SQLite to avoid sending one JS object per session over the
-  // embedded bridge. Keep only the digest, until something it names changes.
-  const removal = a => holdingMemo(db, 'unlink:' + stamp([version(a), a.minutes, a.games]), () => {
-    let token = stamp([version(a), a.minutes, a.games]);
-    const read = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.playtime_min, e.excluded,
-      (SELECT COUNT(*) FROM achievements WHERE entry_id = e.id AND unlocked = 1) AS unlocked,
-      (SELECT json_group_array(json_array(s.id, s.kind, s.minutes, s.started_at, s.ended_at,
-        s.window_start, s.window_end, s.note)) FROM sessions s WHERE s.entry_id = e.id) AS history
-      FROM entries e WHERE e.account_id = ? AND e.id > ? ORDER BY e.id LIMIT 128`);
-    let cursor = Number.MIN_SAFE_INTEGER;
-    for (;;) {
-      const rows = read.all(a.id, cursor);
-      if (rows.length) token = stamp([token, rows]);
-      if (rows.length < 128) return token;
-      cursor = rows.at(-1).id;
-    }
-  });
+  const held = holdingsReader(db, stamp);
+  const removal = a => stamp([version(a), a.minutes, a.games, held(a.id)]);
   const read = a => ({ ...publicAccount(a, sync), version: version(a) });
   const accountRows = `SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
       (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a`;
