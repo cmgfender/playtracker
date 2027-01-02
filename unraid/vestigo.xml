@@ -30,8 +30,10 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - GOG, Epic and other PC games, studio pages, a new Achievements page and a clearer What should I play, with faster pages and syncs.&#xD;
 - Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
 #### PC games&#xD;
-- Vestigo PC Game Tool (Alpha) is a small program for your PC. It sends the hours GOG Galaxy, Heroic and Lutris already keep, and on Windows it can time games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft and no store. Set it up in Accounts, under GOG, Epic Games or PC games. You choose what it shares and can pause it.&#xD;
-- The PC Game Tool is extremely experimental. Check your first few sessions, and please [send feedback](https://github.com/cmgfender/playtracker/issues), good or bad.&#xD;
+- Vestigo PC Game Tool (Alpha) lives in your Windows system tray and tracks your PC gaming. Your server can run on another computer. On the gaming PC, open Accounts, choose GOG, Epic Games or PC games, download the Windows installer and enter your private setup code.&#xD;
+- It brings in hours from GOG Galaxy, and times games from Battle.net, EA, Ubisoft, Riot, Amazon, Rockstar, Minecraft: Java Edition and no store from the day you set it up. On Linux and Steam Deck it sends the hours Heroic, Lutris and Prism Launcher keep.&#xD;
+- You choose what each computer shares, and can pause or quit from the tray. No store passwords or administrator rights are needed. Smart App Control may block it, because it is unsigned.&#xD;
+- It is extremely experimental. Check your first few sessions, and please [tell me on GitHub](https://github.com/cmgfender/playtracker/issues) what worked, what didn't and which games it missed.&#xD;
 - GOG hours can also come once from a Galaxy, Heroic or Lutris file, with nothing to install.&#xD;
 #### Studios, series and search&#xD;
 - Developers have pages like series do: their best-known games, which you have played, what to play next and your hours over the years. Series and Developers are tabs in the Library, and Tidy up is a button beside them.&#xD;

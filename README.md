@@ -37,7 +37,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | New | What it does |
 |---|---|
-| **GOG, Epic and other PC games** | **Vestigo PC Game Tool (Alpha)**, a small program on your Windows PC, Linux PC or Steam Deck, sends the hours your launchers keep. On Windows it can also time games from Battle.net, EA, Ubisoft, Riot and more. Set it up in **Accounts** ([what it reads and sends](docs/PLATFORMS.md)). It is extremely experimental, and [feedback](https://github.com/cmgfender/playtracker/issues) is very welcome |
+| **GOG, Epic and other PC games** | **Vestigo PC Game Tool (Alpha)**, lives in your Windows system tray and tracks your PC gaming: GOG, Epic, Battle.net, EA, Ubisoft, Riot and more. On Linux and Steam Deck it sends the hours your launchers keep. Set it up in **Accounts** ([what it reads and sends](docs/PLATFORMS.md)). It is extremely experimental, and [feedback](https://github.com/cmgfender/playtracker/issues) is very welcome |
 | **Studio pages** | Developers have pages like series do. **Series** and **Developers** are tabs in the Library |
 | **A new Achievements page** | Your unlocks year by year, for one platform or all of them |
 | **What should I play?** | Understands more everyday requests, such as "low energy" or "nothing scary", and fits phones better |
@@ -1453,7 +1453,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **What about Epic, GOG, emulators and older consoles?**
-Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. GOG, Epic, Battle.net, EA, Ubisoft, Riot and other PC games come in through Vestigo PC Game Tool: connect **GOG**, **Epic Games** or **PC games** under **Accounts** and paste one line. Older hours can also be imported from GOG Galaxy, Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
+Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. GOG, Epic, Battle.net, EA, Ubisoft, Riot and other PC games come in through Vestigo PC Game Tool: connect **GOG**, **Epic Games** or **PC games** under **Accounts** on that PC and follow the steps. Older hours can also be imported from GOG Galaxy, Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
 Yes. Vestigo is in the HACS store: search for it there, or [open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration). Download it, restart Home Assistant and add Vestigo under **Settings › Devices & services**, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
