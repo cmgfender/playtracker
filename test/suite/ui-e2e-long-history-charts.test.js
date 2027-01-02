@@ -106,12 +106,52 @@ describe('charts of decades of play', UI, () => {
       assert.ok(lanes.every((room) => room >= 0), `titles end before the lanes: ${lanes}`);
       const strip = what.locator('.chart.erastrip');
       assert.equal(await strip.getAttribute('data-fine'), '');
-      const blocks = await strip.locator('.hit').evaluateAll((els) => els.map((e) => [e.getBBox().width, e.dataset.tip]));
+      const blocks = await strip.locator('.hit').evaluateAll((els) => els.map((e) => [e.getBBox().width, e.dataset.tip, e.getBBox().x]));
+      const end = await strip.locator('.era-track').evaluate(e => e.getBBox().width);
+      let right = 0;
+      for (const [width, tip, left] of blocks) {
+        assert.ok(left >= right - 0.01, `${tip} overlaps the previous block by ${right - left}`);
+        right = left + width;
+        assert.ok(right <= end + 0.01, `${tip} extends past the strip`);
+      }
       assert.ok(blocks.length > 20 && blocks.every(([w]) => w >= 5), JSON.stringify(blocks.slice(0, 4)));
       assert.match(blocks[0][1], new RegExp(`^${Y - 26} · WIDE MEMORY HARBOR ${Y - 26} led \\d months? · `));
       assert.match(await what.locator('.era-legend').innerText(), /Each block is a year/);
       const genres = await section(h.page, 'genres');
       assert.match(await genres.innerText(), /top 5 · by year/);
+    } finally { await h.close(); }
+  });
+
+  test('a December start and a January finish keep their own space on small screens', async () => {
+    const h = await open('/stats');
+    try {
+      const widths = await h.page.evaluate(async () => {
+        await import('/insights.js');
+        const { chart, mountCharts } = await import('/charts.js');
+        const eras = Array.from({ length: 31 }, (_, i) => ({
+          title: 'Game ' + i, game_id: i + 1, kind: 'game', minutes: 600,
+          from: (1995 + i) + (i ? '-01' : '-12'), to: (1995 + i) + (i === 30 ? '-01' : '-12'),
+          months: i === 0 || i === 30 ? 1 : 12,
+        }));
+        const host = document.createElement('div');
+        host.style.width = '300px';
+        document.body.append(host);
+        try {
+          host.innerHTML = chart('erastrip', { eras, from: eras[0].from, to: eras.at(-1).to });
+          mountCharts(host);
+          return [...host.querySelectorAll('.erastrip .hit')].map(el => {
+            const box = el.getBBox();
+            return [box.x, box.width];
+          });
+        } finally { host.remove(); }
+      });
+      assert.equal(widths.length, 31);
+      let end = 0;
+      for (const [start, width] of widths) {
+        assert.ok(start >= end - 0.01 && width >= 5);
+        end = start + width;
+      }
+      assert.ok(end <= 300.01);
     } finally { await h.close(); }
   });
 
