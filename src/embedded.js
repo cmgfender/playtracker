@@ -71,7 +71,7 @@ export function handle({ method = 'GET', url, headers = {}, body = null }) {
       done = true;
       res.headersSent = true;
       res.writableEnded = true;
-      resolve({ status: res.statusCode, headers: out, body: Buffer.concat(chunks) });
+      resolve({ status: res.statusCode, headers: out, body: chunks.length === 1 ? chunks[0] : Buffer.concat(chunks) });
       for (const fn of listeners.close || []) { try { fn(); } catch { /* ignore */ } }
       for (const fn of listeners.finish || []) { try { fn(); } catch { /* ignore */ } }
     };
