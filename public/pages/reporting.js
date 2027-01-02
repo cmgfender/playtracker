@@ -72,7 +72,7 @@ export function card(st, { name = st.label, about = st.about } = {}) {
 // What the ones not in use are for, so a long list can be read at a glance. One not named here goes last.
 const GROUPS = [
   ['Keep a list of your games', ['notion', 'airtable', 'grist', 'baserow', 'obsidian', 'trilium', 'silverbullet', 'neodb', 'ryot', 'savepoint', 'floppy', 'slaanesh', 'videogametrackarr']],
-  ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'slack', 'matrix', 'micropub']],
+  ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'fluxer', 'slack', 'matrix', 'micropub']],
   ['Goals and your own servers', ['beeminder', 'beaverhabits', 'habitica', 'solidtime', 'memos', 'trmnl', 'romm', 'questarr']],
 ];
 /** The ones you use first, then the rest by what they are for. */

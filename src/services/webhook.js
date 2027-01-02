@@ -1,13 +1,17 @@
 import { fmtMinutes } from '../util.js';
 import { providers } from '../providers/index.js';
 import { BRAND } from '../brand.js';
+import { postAddress, sayInChannel } from './chatpost.js';
+import { discordLink, discordProblem } from './discord.js';
+import { fluxerLink, fluxerProblem, isFluxer } from './fluxer.js';
+import { newsCards } from './chatcards.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * Where messages go, from the settings: null (nowhere), a webhook's address, or { kind, url, token, chat }
  * for ntfy (url: the topic's address, token optional), Gotify (the server and an app token) and Telegram
- * (a bot's token and a chat id), and Apprise (its /notify/ address; a login and a tag are optional). Every sender here takes what this returns.
+ * (a bot's token and a chat id), Apprise (its /notify/ address; a login and a tag are optional) and Discord and Fluxer (a channel's webhook). Every sender here takes what this returns.
  */
 export function destination(s) {
   const url = String(s?.webhook_url || '').trim();
@@ -18,13 +22,18 @@ export function destination(s) {
     case 'gotify': return url && token ? { kind: 'gotify', url, token } : null;
     case 'telegram': return token && chat ? { kind: 'telegram', token, chat } : null;
     case 'apprise': return url ? { kind: 'apprise', url, token, chat } : null;
+    case 'discord': return discordLink(url) ? { kind: 'discord', url } : null;
+    case 'fluxer': return fluxerLink(url) ? { kind: 'fluxer', url } : null;
     default: return url || null;
   }
 }
 
+/** What a plain webhook's address really is: Discord's and Fluxer's each have a kind of their own. */
+export const kindOfWebhook = (url) => (discordLink(url) ? 'discord' : isFluxer(url) ? 'fluxer' : 'webhook');
+
 const HIDDEN = '••••••';
 /**
- * The saved address as it may be shown: whoever has a Discord or Slack webhook can post with it, an ntfy
+ * The saved address as it may be shown: whoever has a Discord, Fluxer or Slack webhook can post with it, an ntfy
  * topic can be read by its name, and Apprise's address ends in its key. Gotify's is only where it is.
  */
 export function shownAddress(s) {
@@ -36,11 +45,16 @@ export function shownAddress(s) {
 export function withoutShown(sent, saved) {
   if (!sent || typeof sent.webhook_url !== 'string' || !sent.webhook_url.includes('••')) return sent;
   const { webhook_url: shown, ...rest } = sent;
-  return shown === shownAddress(saved) && (rest.webhook_kind ?? saved.webhook_kind) === saved.webhook_kind ? rest : sent;
+  // (Discord's and Fluxer's were once saved as a plain webhook, and are by programs that know no better)
+  const kind = rest.webhook_kind === 'webhook' ? kindOfWebhook(saved.webhook_url) : rest.webhook_kind;
+  return shown === shownAddress(saved) && (kind ?? saved.webhook_kind) === saved.webhook_kind ? { ...rest, ...(kind ? { webhook_kind: kind } : {}) } : sent;
 }
 
-/** POST a sync summary. Discord / Slack-compatible webhooks get a chat message; others get JSON. */
-export async function sendWebhook(url, { account, result, error }) {
+/**
+ * POST a sync summary. Discord and Fluxer get a card, Slack a chat message; others get JSON.
+ * cover, here and below: a game's public cover by its id, for a card (coversFrom).
+ */
+export async function sendWebhook(url, { account, result, error }, cover) {
   // the account as the user named it; the platform's label when it has no name (never its id)
   const who = account.name || providers[account.platform]?.label || 'an account';
   let text;
@@ -51,17 +65,17 @@ export async function sendWebhook(url, { account, result, error }) {
     text = `${BRAND.name} · ${who} synced — ${plural(result.sessions_created, 'session')}, ${fmtMinutes(result.minutes_added)} played` +
       (lines.length ? `\n${lines.join('\n')}` : '');
   }
-  await post(url, text, { event: error ? 'sync.failed' : 'sync.completed', text, account: { id: account.id, platform: account.platform, name: account.name }, result, error });
+  await post(url, text, { event: error ? 'sync.failed' : 'sync.completed', text, account: { id: account.id, platform: account.platform, name: account.name }, result, error }, cover);
 }
 
-/** POST the weekly summary (see digest.js): chat text for Discord / Slack, JSON with the numbers for others. */
-export async function sendSummary(url, summary, text) {
-  await post(url, text, { event: 'summary.weekly', text, summary });
+/** POST the weekly summary (see digest.js): a card for Discord and Fluxer, chat text for Slack, JSON with the numbers for others. */
+export async function sendSummary(url, summary, text, cover) {
+  await post(url, text, { event: 'summary.weekly', text, summary }, cover);
 }
 
 /** POST news of its own (alerts.js): a milestone, a game at 100%, a sign-in about to end. */
-export async function sendAlerts(url, alerts, text) {
-  await post(url, `${BRAND.name} · ${text}`, { event: 'alert', text, alerts });
+export async function sendAlerts(url, alerts, text, cover) {
+  await post(url, `${BRAND.name} · ${text}`, { event: 'alert', text, alerts }, cover);
 }
 
 /** A message that only says it arrived. */
@@ -126,16 +140,49 @@ async function push(to, text) {
   throw new Error(`${name} answered ${res.status}${why[res.status] ? `: ${why[res.status]}` : ''}`);
 }
 
-async function post(url, text, json) {
+const PICTURE = 'https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png';
+const CHAT = { discord: { name: 'Discord', at: discordLink, problem: discordProblem }, fluxer: { name: 'Fluxer', at: fluxerLink, problem: fluxerProblem } };
+const ownPicture = new Map(); // a webhook's link: does it have a picture you gave it?
+/** Vestigo's picture, for a webhook without one of its own. */
+async function picture(link) {
+  if (!ownPicture.has(link)) {
+    try {
+      const r = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      if (!r.ok) return {};
+      ownPicture.set(link, !!(await r.json()).avatar);
+      if (ownPicture.size > 20) ownPicture.delete(ownPicture.keys().next().value);
+    } catch { return {}; }
+  }
+  return ownPicture.get(link) ? {} : { avatar_url: PICTURE };
+}
+
+/** To a channel of Discord's or Fluxer's. (20 seconds: Fluxer fetches the pictures before it answers) */
+async function toChannel(kind, url, text, cards) {
+  const { name, at, problem } = CHAT[kind]; const to = at(url);
+  const more = { username: BRAND.name, ...await picture(to.link) };
+  const { status, answer } = await sayInChannel(async (body) => {
+    let res;
+    try { res = await fetch(postAddress(to), { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    // (never the address: whoever has it can post with it)
+    catch (e) { throw new Error(e?.name === 'TimeoutError' ? `${name} did not answer in time` : `${name} could not be reached`); }
+    return { status: res.status, answer: res.ok ? null : await res.json().catch(() => null) };
+  }, { cards, text: clip(text, DISCORD_MAX), title: titled(text).title, more }, problem);
+  if (status >= 200 && status < 300) return;
+  if (status >= 300 && status < 400) throw new Error(`${name} redirected (${status}); copy the webhook’s link again`);
+  throw new Error(problem(status, answer) || `${name} answered ${status}`);
+}
+
+async function post(url, text, json, cover) {
+  const kind = typeof url === 'object' ? url.kind : kindOfWebhook(url);
+  if (Object.hasOwn(CHAT, kind)) return toChannel(kind, url.url ?? url, text, newsCards(json, cover));
   if (typeof url === 'object') return push(url, text);
   let body;
-  if (/discord(app)?\.com\/api\/webhooks/.test(url)) body = { content: clip(text, DISCORD_MAX), username: BRAND.name };
-  else if (/hooks\.slack\.com/.test(url)) body = { text };
+  if (/hooks\.slack\.com/.test(url)) body = { text };
   else body = json;
   // SEC-6: a redirect is not followed (it could point the POST at a host inside the network)
   let res;
   try { res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
-  // (never the address: whoever has a Discord or Slack one can post with it)
+  // (never the address: whoever has a Slack one can post with it)
   catch (e) {
     if (/^https?:\/\/[^/?#]*@/i.test(url)) throw new Error('leave the username and password out of the webhook address');
     throw new Error(e?.name === 'TimeoutError' ? 'webhook did not answer in time' : 'webhook could not be reached');

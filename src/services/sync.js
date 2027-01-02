@@ -15,6 +15,7 @@ import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
 import { destination, sendWebhook } from './webhook.js';
+import { coversFrom } from './chatcards.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
@@ -2177,7 +2178,7 @@ export class SyncService {
     // (a hidden game counts in the message's totals and is never named in it)
     const hidden = this.db.prepare('SELECT 1 FROM games WHERE id = ? AND hidden = 1');
     const told = result?.new_sessions ? { ...result, new_sessions: result.new_sessions.filter((x) => !hidden.get(x.game_id)) } : result;
-    sendWebhook(to, { account, result: told, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
+    sendWebhook(to, { account, result: told, error }, coversFrom(this.db)).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
   }
 
   /** Newly finished tracked games teach the player's style; re-date history if it moved. */

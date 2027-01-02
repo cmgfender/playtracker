@@ -17,6 +17,7 @@ import { Igdb, tidyTimes } from './services/igdb.js';
 import { SteamReviews } from './services/steamreviews.js';
 import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
+import { coversFrom } from './services/chatcards.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
 import { GameTrackProfile } from './services/gametrackprofile.js';
@@ -400,7 +401,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   } catch (e) { log.warn?.(`Joining the pages of one game failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   if (privateBackups) backups.dir = privateBackups;
-  const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
+  const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text, coversFrom(db)); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
   try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
