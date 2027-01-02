@@ -3076,12 +3076,20 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
   .ao-grid > .card:last-child:nth-child(odd) > .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
   .ao-grid > .card:last-child:nth-child(odd) .item:nth-child(2) { border-top: 0; }
 }
-.ao-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-.ao-big b { font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; }
+.ao-chips { margin-bottom: 12px; }
+.ao-big { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ao-big b { font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .ao-big span { color: var(--muted); }
-.ao-facts { gap: 4px 14px; margin-top: 10px; color: var(--muted); font-size: 0.875rem; }
-.ao-plats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 22px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-.ao-plat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* unlocks by year: the bars take the card's width; with a year chosen the others step back */
+.ao-years > * { max-width: none; }
+.ao-years i { max-width: 44px; }
+.ao-years.picked button:not([aria-pressed="true"]) i { opacity: .4; }
+.ao-years [aria-pressed="true"] .ty-y { color: var(--text); font-weight: 700; }
+.ao-undated { margin: -6px 0 14px; }
+.card.ao-total .kpis.strip { margin-bottom: 0; padding-top: 4px; border-top: 1px solid var(--line); }
+.ao-bar { height: 5px; margin-top: 6px; max-width: 320px; }
+.ao-rest { border-top: 1px solid var(--line); }
+.ao-foot { justify-content: space-between; gap: 8px 14px; margin-top: 8px; }
 .page-h .tc-about .link { color: var(--accent-ink); }
 /* the game page's one-row offer of IGDB details */
 .igdb-setup { display: flex; align-items: center; gap: 10px; padding: 0 0 0 14px; min-height: 46px; }
