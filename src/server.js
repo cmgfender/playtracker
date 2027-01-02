@@ -266,17 +266,38 @@ function staticServer(dir, { dev, packed = PACKED_DIR }) {
   return serve;
 }
 
-async function readBody(req, limit = 256 * 1024 * 1024) {
+export async function readBody(req, limit = 256 * 1024 * 1024) {
   const chunks = [];
-  let size = 0;
+  let size = 0, body = null;
+  const length = Number(req.headers?.['content-length']);
   // The native HTTP iterator otherwise destroys the socket on an early throw.
   // The embedded engine supplies a plain async iterable.
   const stream = req.iterator ? req.iterator({ destroyOnReturn: false }) : req;
   for await (const c of stream) {
     size += c.length;
     if (size > limit) throw new HttpError(413, 'Request body too large');
-    chunks.push(c);
+    // Never reserve a large upload on the strength of its headers. Once a
+    // quarter has arrived, move to the final buffer and let the earlier chunks
+    // go. A streamed request with no reliable length still uses the normal path.
+    if (body && size > length) {
+      chunks.push(body.subarray(0, size - c.length));
+      body = null;
+    }
+    if (body) body.set(c, size - c.length);
+    else {
+      chunks.push(c);
+      if (req.iterator && Number.isSafeInteger(length) && length >= 256 * 1024 &&
+          length <= limit && size < length && size >= length / 4) {
+        body = Buffer.alloc(length);
+        let at = 0;
+        for (const chunk of chunks) { body.set(chunk, at); at += chunk.length; }
+        chunks.length = 0;
+      }
+    }
   }
+  if (body) return body.subarray(0, size);
+  // The on-device engine already supplies one complete Buffer.
+  if (chunks.length === 1 && Buffer.isBuffer(chunks[0])) return chunks[0];
   return Buffer.concat(chunks);
 }
 
@@ -593,15 +614,17 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         const buf = await readBody(req, m.route.doc.bigBody ? 256 * 1024 * 1024 : m.route.doc.public ? 64 * 1024 : 4 * 1024 * 1024);
         ctx.rawBuffer = buf; // binary uploads (ZIP exports)
         const raw = m.route.doc.binary ? '' : buf.toString('utf8');
-        ctx.rawBody = raw;
         const type = String(req.headers['content-type'] || '');
         // text bodies (CSV imports, license lists) stay in rawBody; body is always an object, so a
         // route reading c.body.x never meets a string
-        if (/csv|text\/plain/.test(type)) ctx.rawType = 'csv';
+        if (/csv|text\/plain/.test(type)) { ctx.rawType = 'csv'; ctx.rawBody = raw; }
         else if (raw.trim()) {
           try { ctx.body = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON body'); }
         }
         if (ctx.body === null || typeof ctx.body !== 'object') ctx.body = {};
+        // Import confirmation compares the exact bytes. Ordinary JSON handlers
+        // only need the parsed object once authentication has finished.
+        if (!m.route.doc.bigBody && !m.route.doc.binary) ctx.rawBuffer = undefined;
       }
       // A switch or revocation can happen while the request body is arriving.
       // Recheck the library before any route preparation or handler runs.
