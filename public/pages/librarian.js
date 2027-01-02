@@ -1,6 +1,6 @@
 import { backupLabels } from './backups.js';
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint, stillWanted } from '../app.js';
+import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint, searchText, stillWanted } from '../app.js';
 import { expectedGame, changeToast, correction, editPlayHours, playLabels, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
@@ -187,10 +187,10 @@ export async function libraryReview(view, stale) {
   const q = s => view.querySelector(s);
   const index = new Map(issues.map((x,i) => [x,i]));
   // Build the text once per scan, including the account names shown on copies.
-  const searchText = issues.map(x => {
+  const rowText = issues.map(x => {
     const names = e => [e.title, e.account_name, e.platform, e.platform && plat(e.platform).label];
-    return [x.other,x.why,x.group,x.evidence,...names(x),...(x.copies || []).flatMap(names),
-      ...(x.split || []).flatMap(names)].join(' ').toLowerCase();
+    return searchText([x.other,x.why,x.group,x.evidence,...names(x),...(x.copies || []).flatMap(names),
+      ...(x.split || []).flatMap(names)].join(' '));
   });
   function draw() {
     if (state === 'new' && !newCount()) state = 'open';
@@ -201,8 +201,8 @@ export async function libraryReview(view, stale) {
     q('#lr-new').hidden = !newCount();
     q('#lr-new').setAttribute('aria-pressed', String(state === 'new'));
     if (!groups.includes(group)) group = 'All';
-    const term = q('#lr-filter').value.trim().toLowerCase();
-    const matches = x => !term || searchText[index.get(x)].includes(term);
+    const term = searchText(q('#lr-filter').value);
+    const matches = x => !term || rowText[index.get(x)].includes(term);
     const matched = rows.filter(matches);
     const filtered = matched.filter(x => group === 'All' || x.group === group);
     const totals = new Map();
