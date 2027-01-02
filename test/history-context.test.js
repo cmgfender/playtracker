@@ -60,6 +60,23 @@ test('the context lists every date known, oldest first, with the unlocks by mont
   assert.equal(c.enrich_pending, false);
 });
 
+test('the service that says when a game was played is named for every account, and a file is still a file', async () => {
+  const now = Date.now();
+  const played = at(2023, 12, 23, 19);
+  const copy = (platform, name) => {
+    const acc = name && Number(db.prepare("INSERT INTO accounts(platform, name, config, state, created_at) VALUES (?, ?, '{}', '{}', ?)").run(platform, name, now).lastInsertRowid);
+    const game = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)").run(`On ${platform} ${acc}`, `on ${platform} ${acc}`, now, now).lastInsertRowid);
+    const hist = { tracking_start: at(2026, 10, 22), first_played_at: at(2017, 3, 3), last_played_at: played, manual: { start: at(2018, 1, 1), end: at(2019, 12, 31, 20) } };
+    return Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at, enriched_at, hist)
+      VALUES (?, ?, ?, ?, 'A game', 600, 600, ?, ?, ?, ?)`).run(acc, game, platform, `says-${acc}`, at(2026, 10, 22), played, now, JSON.stringify(hist)).lastInsertRowid);
+  };
+  for (const [platform, name, says, source] of [['nintendo', 'Mine', 'Nintendo', 'Nintendo'], ['gog', 'Mine', 'GOG', 'GOG'], ['epic', 'Mine', 'Epic', 'Epic'], ['gog', null, 'The import', 'import']]) {
+    const c = (await call(`/entries/${copy(platform, name)}/history/context`)).data;
+    assert.deepEqual(c.conflicts.map((x) => x.text), [`${says} says it was first played on Mar 3, 2017, before this start`, `${says} says it was last played on Dec 23, 2023, after this end`]);
+    assert.equal(c.marks.find((m) => m.key === 'last_played').source, source);
+  }
+});
+
 test('your dates that the evidence disagrees with are pointed out, on the game and on Improve history, until you keep them', async () => {
   const { game, entry } = fortnite();
   await call('/history/reinfer', { method: 'POST' });
