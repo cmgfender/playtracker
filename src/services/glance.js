@@ -83,14 +83,16 @@ function coversOf(db) {
   return (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
 }
 
+/** The games finished in a year, by the rule Year in review counts them by, or a widget and the page disagree. */
+const finishedCount = (db, year) => new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
+
 /** The year so far and the game to play next: what Home Assistant asks for too (homeGlance), without the slower rest. */
 function yearAndNext(db, weekStartsOn, now) {
   const today = dayKey(now);
   return memo(db, `glance-year:${today}:${weekStartsOn}`, () => {
     const year = Number(today.slice(0, 4));
     const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
-    // (the games Year in review counts: by the same rule, or a widget and the page disagree)
-    const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
+    const finished = finishedCount(db, year);
     let next = null;
     try {
       const pick = suggest(db, { mode: 'auto', count: 1, now }).picks?.[0];
@@ -98,6 +100,18 @@ function yearAndNext(db, weekStartsOn, now) {
     } catch { /* an empty library has nothing to suggest */ }
     return { year, minutes: ys.total_minutes, games: ys.games_played, finished, top: ys.top_games || [], next };
   });
+}
+
+/**
+ * The year the Your year widget shows: the running one, or in January, until its first tracked play, the
+ * one just over (else the widget is a zero over an empty grid). The widget names the year it is given.
+ * Home Assistant's "this year" stays the running year (homeGlance).
+ */
+function yearShown(db, sofar, weekStartsOn, now) {
+  if (sofar.minutes || new Date(now).getMonth() !== 0) return sofar;
+  const year = sofar.year - 1;
+  const ys = computeStats(db, { range: `year:${year}`, weekStartsOn, estimates: 'exclude', now, named: true });
+  return ys.total_minutes ? { year, minutes: ys.total_minutes, games: ys.games_played, finished: finishedCount(db, year), top: ys.top_games || [] } : sofar;
 }
 
 /** The game to play next with its cover, unless it is the one in hand already. */
@@ -128,7 +142,8 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
 
   // the slower parts change only with the data or the day
   const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
-    const { year, minutes, games, finished, top, next } = yearAndNext(db, weekStartsOn, now);
+    const { next, ...sofar } = yearAndNext(db, weekStartsOn, now);
+    const { year, minutes, games, finished, top } = yearShown(db, sofar, weekStartsOn, now);
     const heat = heatmap(db, { year, estimates: 'exclude' });
     const ms = milestones(db, { now, limit: 1, named: true });
     const lb = lookback(db, { now });
