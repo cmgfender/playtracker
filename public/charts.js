@@ -681,10 +681,10 @@ export function heatmap(year, days, { weekStartsOn = 1, estimated = {} } = {}) {
 }
 
 // ---------- small fixed-size pieces ----------
-/** KPI background trend: up to 14 points as mini bars (a 2-point area is a meaningless triangle), else an area. */
+/** KPI background trend: up to 14 points as mini bars, else an area. Under 3 points there is no trend (on January 2, "This year" was one stray square). */
 export function sparkline(values, { color = 'var(--accent-mark)' } = {}) {
   const n = values.length;
-  if (n < 2) return '';
+  if (n < 3) return '';
   const max = Math.max(1, ...values);
   if (n <= 14) return `<div class="spark spark-bars" aria-hidden="true">${values.map((v) => `<i style="height:${v > 0 ? Math.max(6, (v / max) * 100) : 0}%"></i>`).join('')}</div>`;
   const gradient = `spark-${++nextId}`;

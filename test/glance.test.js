@@ -112,3 +112,42 @@ test('the best week: calendar weeks from the chosen first day', () => {
   assert.deepEqual(bestWeek(days, 0), { from: '2026-03-15', minutes: 140 });
   assert.equal(bestWeek({}, 1), null);
 });
+
+describe('the year of the Your year widget in January', () => {
+  let h; let cinder;
+  const log = (y, m, d, hour, minutes, to = h) => logSession(to, cinder, local(y, m, d, hour), minutes);
+  before(async () => {
+    guardNetwork();
+    clock.install(local(2026, 12, 20, 15));
+    h = await startApp();
+    cinder = await addGame(h, 'Cinder');
+    await log(2026, 12, 14, 18, 90);
+    await log(2026, 12, 20, 12, 60);
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('until the new year has play it is the year just over, whole', async () => {
+    clock.install(local(2027, 1, 2, 9));
+    const { year } = await h.get('/glance');
+    assert.equal(year.year, 2026);
+    assert.equal(year.minutes, 150);
+    assert.equal(year.games, 1);
+    assert.equal(year.days['2026-12-14'], 90);
+    assert.equal(year.best_week.minutes, 150);
+    assert.equal(year.top[0].title, 'Cinder');
+    const ha = await h.get('/homeassistant/state');
+    assert.equal(ha.year_minutes, 0, 'Home Assistant still says this year');
+  });
+
+  test('the first play of the new year starts it', async () => {
+    await log(2027, 1, 2, 7, 45);
+    const { year } = await h.get('/glance');
+    assert.deepEqual([year.year, year.minutes, Object.keys(year.days)], [2027, 45, ['2027-01-02']]);
+  });
+
+  test('from February a year without play is an empty year', async () => {
+    clock.install(local(2028, 2, 1, 9));
+    const { year } = await h.get('/glance');
+    assert.deepEqual([year.year, year.minutes], [2028, 0]);
+  });
+});
