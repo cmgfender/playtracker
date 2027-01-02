@@ -16,7 +16,7 @@
 
 import { scanRows, prepared } from '../util.js';
 import { achievementTotals } from './ach-totals.js';
-import { unnamedGames, namedKey, listMemo, SMALL, keptUnmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
+import { unnamedGames, namedKey, dayKey, listMemo, unlockMemo, SMALL, keptUnmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
 export const ACH_SLACK = 10 * 60_000;
@@ -545,6 +545,60 @@ export function gameAchievements(db, gameId, { entryId = null, state = 'all' } =
 const BUCKETS = [[0, 0, '0%'], [0.1, 24.9, '1-24%'], [25, 49.9, '25-49%'], [50, 74.9, '50-74%'], [75, 99.9, '75-99%'], [100, 100, '100%']];
 const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p < 75 ? 3 : 4);
 
+// The clock's offsets in winter and summer: which day an unlock was on changes with the time zone.
+const zone = (now) => { const y = new Date(now).getFullYear(); return [0, 6].map((m) => new Date(y, m, 1).getTimezoneOffset()).join(); };
+// (every unlock there is: read through as they lie, far quicker than by the index of times)
+const ON = (platform, all) => `FROM achievements a ${all ? 'NOT INDEXED ' : ''}JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 ${platform ? 'AND e.platform = ?' : ''}`;
+
+/**
+ * What one range's unlocks come to. Play changes none of it, so it is kept until an unlock or a copy does (on a big
+ * library reading every unlock is most of the answer's work).
+ * A range that ends now: an unlock dated ahead of the clock counts from its time on, and the answer is then made again.
+ */
+const inTime = (db, key, to, read) => {
+  const kept = unlockMemo(db, key, read);
+  return kept.next != null && kept.next <= to ? read() : kept;
+};
+const nextAfter = (db, to) => db.prepare('SELECT MIN(unlocked_at) t FROM achievements WHERE unlocked_at > ? AND unlocked = 1').get(to).t;
+
+function unlocksIn(db, { range, from, to, group, platform, weekStartsOn }) {
+  const pa = platform ? [platform] : [];
+  return inTime(db, `ach-in:${range}:${from}:${dayKey(to)}:${group}:${platform}:${weekStartsOn}:${zone(to)}`, to, () => {
+    const allTime = from === 0;
+    if (allTime) {
+      const first = db.prepare(`SELECT MIN(a.unlocked_at) t ${ON(platform)} AND a.unlocked = 1 AND a.unlocked_at IS NOT NULL`).get(...pa).t;
+      const d = new Date(first ?? to); d.setHours(0, 0, 0, 0);
+      from = d.getTime();
+    }
+    const g = groupFor(Math.max(1, (to - from) / DAY), group);
+    const series = new Map(emptySeries(from, to, g, weekStartsOn).map((k) => [k, { key: k, unlocked: 0, points: 0 }]));
+    const grades = Object.fromEntries(GRADES.map((x) => [x, 0]));
+    let unlocked = 0; let points = 0; let undated = 0;
+    for (const r of scanRows(db, `SELECT a.unlocked_at t, a.points, a.grade ${ON(platform, allTime)} AND a.unlocked = 1 AND ${allTime ? '(a.unlocked_at IS NULL OR a.unlocked_at BETWEEN ? AND ?)' : 'a.unlocked_at BETWEEN ? AND ?'}`, ...pa, from, to)) {
+      unlocked++;
+      points += r.points || 0;
+      if (r.grade in grades) grades[r.grade]++;
+      // all time is every unlock, also those a platform gave no date (they are on no day of the chart)
+      if (r.t == null) { undated++; continue; }
+      const d = new Date(r.t); d.setHours(0, 0, 0, 0);
+      const k = groupKey(d.getTime(), g, weekStartsOn);
+      const bucket = series.get(k) || series.set(k, { key: k, unlocked: 0, points: 0 }).get(k);
+      bucket.unlocked++;
+      bucket.points += r.points || 0;
+    }
+    return { from, g, unlocked, undated, points, grades, series: [...series.values()], next: nextAfter(db, to) };
+  });
+}
+
+/** The ids of a range's rarest unlocks, the rarest first. */
+function rarestIn(db, { range, from, to, platform, limit, unnamed }) {
+  const hidden = unnamed.size ? JSON.stringify([...unnamed]) : null;
+  const read = () => ({ ids: db.prepare(`SELECT a.id ${ON(platform, range === 'all')} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL
+      ${hidden ? 'AND e.game_id NOT IN (SELECT value FROM json_each(?))' : ''} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`)
+    .all(...(platform ? [platform] : []), from, to, ...(hidden ? [hidden] : []), limit).map((r) => r.id), next: nextAfter(db, to) });
+  return inTime(db, `ach-rarest-in:${range}:${from}:${dayKey(to)}:${platform}:${limit}:${hidden}`, to, read).ids;
+}
+
 /**
  * Achievement stats for a range: unlocks (and gamerscore) per group of the range, the rarest
  * unlocks, games completed in it, all-time totals and how complete the played games are.
@@ -552,43 +606,16 @@ const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p
 export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10, named = false } = {}) {
   const unnamed = unnamedGames(db, named); // (named: rarest and completed leave out hidden games, the counts do not)
   return keptUnmarkedMemo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}${namedKey(unnamed)}`, () => {
-    let { from, to, label } = resolveRange(range, now, weekStartsOn);
-    const allTime = from === 0;
+    const span = resolveRange(range, now, weekStartsOn);
+    const { to, label } = span;
     const pf = platform ? 'AND e.platform = ?' : '';
     const pa = platform ? [platform] : [];
-    const base = `FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 ${pf}`;
-    if (from === 0) {
-      const first = db.prepare(`SELECT MIN(a.unlocked_at) t ${base} AND a.unlocked = 1 AND a.unlocked_at IS NOT NULL`).get(...pa).t;
-      const d = new Date(first ?? now); d.setHours(0, 0, 0, 0);
-      from = d.getTime();
-    }
-    const g = groupFor(Math.max(1, (to - from) / DAY), group);
-    const series = new Map(emptySeries(from, to, g, weekStartsOn).map((k) => [k, { key: k, unlocked: 0, points: 0 }]));
-    const grades = Object.fromEntries(GRADES.map((x) => [x, 0]));
-    let unlocked = 0;
-    let points = 0;
-    for (const r of scanRows(db, `SELECT a.unlocked_at t, a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ?`, ...pa, from, to)) {
-      const d = new Date(r.t); d.setHours(0, 0, 0, 0);
-      const k = groupKey(d.getTime(), g, weekStartsOn);
-      const bucket = series.get(k) || series.set(k, { key: k, unlocked: 0, points: 0 }).get(k);
-      bucket.unlocked++;
-      bucket.points += r.points || 0;
-      unlocked++;
-      points += r.points || 0;
-      if (r.grade in grades) grades[r.grade]++;
-    }
-    // all time is every unlock, also those a platform gave no date (they are on no day of the chart)
-    let undated = 0;
-    if (allTime) {
-      for (const r of scanRows(db, `SELECT a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at IS NULL`, ...pa)) {
-        undated++; unlocked++; points += r.points || 0;
-        if (r.grade in grades) grades[r.grade]++;
-      }
-    }
+    const { from, g, unlocked, undated, points, grades, series } = unlocksIn(db, { range, from: span.from, to, group, platform, weekStartsOn });
+    const first = rarestIn(db, { range, from, to, platform, limit, unnamed });
     // (named one by one, not a.*: a kept answer reads only what changes it)
-    const rarest = db.prepare(`SELECT a.ach_id, a.entry_id, a.name, a.description, a.icon_url, a.icon_locked_url, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade, a.hidden, a.group_id, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
-      WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ${unnamed.size ? 'AND gm.hidden = 0' : ''} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
-      .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url ?? null }));
+    const told = new Map(db.prepare(`SELECT a.id, a.ach_id, a.entry_id, a.name, a.description, a.icon_url, a.icon_locked_url, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade, a.hidden, a.group_id, e.platform, e.game_id, gm.title, gm.cover_url
+      FROM json_each(?) j CROSS JOIN achievements a ON a.id = j.value JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id`).all(JSON.stringify(first)).map((r) => [r.id, r]));
+    const rarest = first.map((id) => told.get(id)).map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url ?? null }));
 
     // per entry: completion, all-time totals, games completed in the range
     // (every list is added up once until one changes; the copies they are of are read each time)
@@ -627,7 +654,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
       undated,
       points,
       grades,
-      series: [...series.values()],
+      series,
       rarest,
       completed: completed.filter((x) => !unnamed.has(x.game_id)).slice(0, limit),
       completed_count: completed.length,

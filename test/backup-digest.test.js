@@ -107,8 +107,8 @@ describe('backups', () => {
         const r = await a.backups.beforeImport();
         assert.match(r.name, /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db\.gz$/);
         const f = path.join(dir, 'backups', r.name);
-        // distinct names and mtimes: each next one is later
-        const stamped = f.replace(/\d{6}\.db\.gz$/, `00000${i}.db.gz`);
+        // distinct names and mtimes: each next one is later (a time no clock shows: 000001 was taken a second after midnight)
+        const stamped = f.replace(/\d{6}\.db\.gz$/, `99999${i}.db.gz`);
         fs.renameSync(f, stamped);
         fs.utimesSync(stamped, new Date(Date.now() - (4 - i) * 3600e3), new Date(Date.now() - (4 - i) * 3600e3));
       }
