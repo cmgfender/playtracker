@@ -73,6 +73,23 @@ describe('the glance', () => {
     assert.ok(JSON.stringify(x).length < 16_000);
   });
 
+  test('Home Assistant says the same, though it asks for less', async () => {
+    await h.call('PATCH', `/games/${g.c}`, { status: 'backlog' });
+    const next = [];
+    for (const change of [() => {}, () => h.call('PATCH', `/games/${g.b}`, { status: 'completed' }), () => h.call('PATCH', `/games/${g.c}`, { hidden: true }), () => h.call('PATCH', `/games/${g.c}`, { hidden: false })]) {
+      await change();
+      const ha = await h.get('/homeassistant/state'); // (asked first: it must not lean on the other)
+      const x = await h.get('/glance');
+      assert.deepEqual([ha.today_minutes, ha.week_minutes, ha.usual_week_minutes, ha.year_minutes, ha.finished_this_year],
+        [x.today.minutes, x.week.minutes, x.week.usual_minutes, x.year.minutes, x.year.finished]);
+      assert.deepEqual(ha.up_next, x.up_next);
+      next.push(ha.up_next?.title ?? null);
+    }
+    assert.ok(next.includes('Cinder'), `a game to play next was said: ${next}`);
+    await h.call('PATCH', `/games/${g.b}`, { status: 'unset' });
+    await h.call('PATCH', `/games/${g.c}`, { status: 'unset' });
+  });
+
   test('a suggestion only when it is not the game in hand', async () => {
     const x = await h.get('/glance');
     if (x.up_next) assert.notEqual(x.up_next.game_id, x.playing.game_id);
