@@ -150,7 +150,7 @@ export function register(r, app, ctx) {
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
-  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false, place = null, person }) => importBatch(c, () => {
+  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false, place = null, person, store }) => importBatch(c, () => {
     // a timer beside the game times what an account may already count, whatever console the file names
     const counted = once ? new Set(db.prepare('SELECT DISTINCT g.title FROM entries e JOIN games g ON g.id = e.game_id WHERE e.account_id IS NOT NULL AND e.playtime_min > 0').all().map((g) => normalizeTitle(g.title))) : null;
     const placed = place?.(db, all); // (a game an account counts under another name)
@@ -164,7 +164,7 @@ export function register(r, app, ctx) {
     // (a game whose hours an account has: nothing of it is a row here, and it was read all the same)
     if (placed?.counted) { res.games += placed.counted; res.merged_synced += placed.counted; }
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
-    return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
+    return { ...res, source_app, ...(store ? { store } : {}), left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
   }, all.length > 0);
 
   // several files, or a folder, as a browser read them: { files: [{ name, text }] }
@@ -174,17 +174,22 @@ export function register(r, app, ctx) {
     if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || (typeof f.text !== 'string' && typeof f.base64 !== 'string'))) {
       throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name (base64 instead of text for a database)');
     }
-    return files.map((f) => (typeof f.text === 'string' ? f : appFile(f.name, Buffer.from(f.base64, 'base64'))));
+    return { store: body.store, profile: body.profile, files: files.map((f) => (typeof f.text === 'string' ? { name: f.name, text: f.text } : appFile(f.name, Buffer.from(f.base64, 'base64')))) };
   };
 
   r.post('/api/v1/import/apps', (c) => {
     const buf = c.rawBuffer;
-    const files = isZip(buf) ? [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => appFile(name, data)) : sentFiles(c);
-    return importApp(c, appFiles(files, { person: settings.get('galaxy_person') }));
+    const { files, store, profile } = isZip(buf) ? { files: [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => appFile(name, data)) } : sentFiles(c);
+    const data = appFiles(files, { person: settings.get('galaxy_person'), store, profile });
+    if (data.profiles) {
+      if (!dry(c)) throw new HttpError(400, 'Choose a Galaxy profile and preview its games first.');
+      return { ...data, dry_run: true };
+    }
+    return importApp(c, data);
   }, {
     query: importQuery, bigBody: true, binary: true,
     summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), the report Activision sends of your Call of Duty matches (.html), World of Warcraft add-ons (SavedVariables of Broker Played Time, SavedInstances and DataStore), and the databases of GOG Galaxy, Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
-    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
+    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database). Add store: "gog" to the JSON body for GOG games only from Heroic, Lutris pga.db or GOG Galaxy. If a preview returns profiles, preview again with profile set to the chosen key.',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });
 
@@ -193,7 +198,7 @@ export function register(r, app, ctx) {
     // (an export that was unpacked is a folder of the same tables)
     const unpacked = !isZip(buf) && /^\s*\{/.test(buf.toString('latin1', 0, 64));
     if (!unpacked && !isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
-    const tables = gameTrackTables(unpacked ? sentFiles(c).map((f) => [f.name, f.text]) : readZip(buf));
+    const tables = gameTrackTables(unpacked ? sentFiles(c).files.map((f) => [f.name, f.text]) : readZip(buf));
     const out = await importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
     if (out.matches && !out.dry_run) app.igdb?.kick?.();

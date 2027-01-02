@@ -276,4 +276,29 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('a GOG import from Accounts fits a narrow phone, previews and saves only Heroic GOG games', async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/accounts`);
+      await waitView(page);
+      await page.locator('a[href="/settings#import-gog"]').click();
+      await page.locator('#import-gog[open]').waitFor();
+      const json = (name, data) => ({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+      const files = [
+        json('gog_library.json', { games: [{ app_name: '333', title: 'Arcanum', runner: 'gog' }] }),
+        json('timestamp.json', { 333: { totalPlayed: 126 }, 444: { totalPlayed: 600 } }),
+      ];
+      await page.locator('#imp-gog-file').setInputFiles(files);
+      await page.locator('#imp-apply').waitFor();
+      assert.match(await page.locator('#imp-r').innerText(), /Arcanum/);
+      assert.equal((await S.ok('/games?q=Arcanum')).total, 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator('#imp-apply').click();
+      await page.getByText('✓ Imported GOG games').waitFor();
+      assert.deepEqual((await S.ok('/games?q=Arcanum')).items.map(g => [g.title, g.minutes, g.platforms]), [['Arcanum',126,['gog']]]);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
 });

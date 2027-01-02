@@ -13,7 +13,7 @@ import { homePane, bindHome, homeValue } from './homeassistant.js';
 import { correction, fixSheet, todayKey } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
-import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
+import { appFile, gameTrackFiles, gogSelection, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
@@ -739,6 +739,21 @@ export async function settings(view, stale) {
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
+          <details id="import-gog" class="imp-guide">
+            <summary>Import GOG games <span class="muted">· Heroic, Lutris or Galaxy</span></summary>
+            <p>Bring in playtime and dates for GOG games only. Preview the changes first. Choose a newer file later to update your hours.</p>
+            <div class="imp-upload" style="text-align:left;overflow-wrap:anywhere">
+              <b>Heroic · Linux and Steam Deck</b>
+              <div class="small muted">Close Heroic. Choose <code>~/.config/heroic</code> or, for Flatpak, <code>~/.var/app/com.heroicgameslauncher.hgl/config/heroic</code>. Press Ctrl+H to show hidden folders. Only played GOG titles and their times are sent.</div>
+              ${window.vestigoApp ? '' : `<label class="btn">${icon('library')}Choose Heroic folder<input id="imp-gog-folder" type="file" class="vh" webkitdirectory></label>`}
+              <b>Lutris · Linux and Steam Deck</b>
+              <div class="small muted">Close Lutris. Choose <code>~/.local/share/lutris/pga.db</code> or, for Flatpak, <code>~/.var/app/net.lutris.Lutris/data/lutris/pga.db</code>.</div>
+              <b>GOG Galaxy · Windows</b>
+              <div class="small muted">Exit Galaxy. Choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> or the export script’s <code>gameDB.csv</code>.</div>
+              <div class="small muted">${onDevice ? 'Your app previews database files on this device.' : 'Your server receives the entire database for preview. Galaxy files can include sign-in keys. Only use a server you trust, or choose the CSV instead.'} You can also select Heroic’s <code>timestamp.json</code> and <code>gog_library.json</code> together.</div>
+              <label class="btn">${icon('upload')}Choose GOG files<input type="file" id="imp-gog-file" class="vh" multiple accept=".db,.db-wal,.json,.csv"></label>
+            </div>
+          </details>
           <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
             <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
             <textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" rows="4" placeholder="title,platform,playtime_hours&#10;Hades,Switch,42"></textarea>
@@ -1061,6 +1076,7 @@ Celeste,PC,1:30</pre>
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
   const folderInput = $('#imp-folder');
+  const gogFile = $('#imp-gog-file'), gogFolder = $('#imp-gog-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');
   const signedIn = sessionGuard();
@@ -1074,7 +1090,7 @@ Celeste,PC,1:30</pre>
   // moved elsewhere while a request ran, leave their focus alone.
   const revealImport = () => {
     const el = document.activeElement;
-    if (el && el !== document.body && ![out, fileInput, folderInput, previewButton, pasted].includes(el)) return;
+    if (el && el !== document.body && ![out, fileInput, folderInput, gogFile, gogFolder, previewButton, pasted].includes(el)) return;
     out.focus({preventScroll:true});
     out.scrollIntoView({block:'start'});
   };
@@ -1111,7 +1127,7 @@ Celeste,PC,1:30</pre>
       <div class="small">${counted}${added > 0 ? ` ${exactPlaytime(added)} of new play stays excluded from totals.` : ''}</div>`;
   };
   const query = (dry, previewId) => dry ? '?dry_run=true' : previewId ? '?if_preview=' + encodeURIComponent(previewId) : '';
-  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false }) => {
+  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false, returnTo = fileInput, chooseProfile, changeProfile }) => {
     const id = selection;
     const valid = (r, preview) => [count, detail].every(key => Number.isSafeInteger(r?.[key]) && r[key] >= 0)
       && (preview ? r.dry_run === true : r.dry_run === undefined || r.dry_run === false);
@@ -1119,6 +1135,7 @@ Celeste,PC,1:30</pre>
     try {
       const p = await send(true);
       if (!current(id)) return;
+      if (chooseProfile && p?.dry_run === true && p.profiles?.length) return chooseProfile(p.profiles);
       if (!valid(p, true)) {
         out.innerHTML = importError('Couldn’t verify the preview. Check your connection and preview again.');
         return;
@@ -1130,19 +1147,25 @@ Celeste,PC,1:30</pre>
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
         ${p.protected_hours?.length ? `<p>Your corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
-        <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
+        <div class="row wrap" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button>${changeProfile ? '<button class="btn sm" id="imp-person">Change person</button>' : ''}<button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
+      if (changeProfile) $('#imp-person').addEventListener('click', () => {
+        if (!current(id) || importing) return;
+        selection++;
+        changeProfile();
+        revealImport();
+      });
       $('#imp-cancel').addEventListener('click', () => {
         if (!current(id)) return;
         selection++;
         out.innerHTML = '';
-        const back = fromPaste && $('#imp-paste').open ? pasted : fileInput;
+        const back = fromPaste && $('#imp-paste').open ? pasted : returnTo;
         back.focus();
       });
       $('#imp-apply').addEventListener('click', async () => {
         if (!current(id) || importing) return;
         const write = ++selection;
         importing = true;
-        const controls = [fileInput, folderInput, pasted, previewButton].filter(Boolean);
+        const controls = [fileInput, folderInput, gogFile, gogFolder, pasted, previewButton].filter(Boolean);
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
@@ -1172,7 +1195,7 @@ Celeste,PC,1:30</pre>
             $('#imp-recheck').addEventListener('click', () => {
               if (!current(write) || importing) return;
               selection++;
-              previewThenApply({label, send, summary, count, detail, fromPaste});
+              previewThenApply({label, send, summary, count, detail, fromPaste, returnTo, chooseProfile, changeProfile});
             });
           } else if (e.status >= 400 && e.status < 500) out.innerHTML = importError(e.message);
           else out.innerHTML = importError('Couldn’t confirm the import. Check your library before previewing this file again.') +
@@ -1236,6 +1259,49 @@ Celeste,PC,1:30</pre>
     reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ''));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
+  });
+  for (const input of [gogFile, gogFolder]) input?.addEventListener('change', async () => {
+    if (importing || !input.files?.length) return;
+    const picked = [...input.files];
+    input.value = '';
+    const id = ++selection;
+    out.innerHTML = '<span class="pulse muted">Reading GOG playtime…</span>';
+    try {
+      const files = await gogSelection(picked, input === gogFolder, base64);
+      if (!current(id)) return;
+      const chooseProfile = profiles => {
+        const choice = selection;
+        out.innerHTML = `<div class="card"><b>Which Galaxy games are yours?</b>
+          <p>${profiles.length === 1 ? 'This profile differs from your last import.' : 'More than one person used Galaxy on this computer.'} Choose a profile to preview the titles before importing.</p>
+          <div class="row wrap">${profiles.map((x,i) => `<button type="button" class="btn" style="white-space:normal" id="imp-profile-${i}">Profile ${i+1} · ${esc(plural(x.games, 'game'))} · ${esc(exactPlaytime(x.minutes))}${x.previous ? ' · Last imported' : ''}</button>`).join('')}
+          <button class="btn ghost" id="imp-cancel">Cancel</button></div></div>`;
+        profiles.forEach((x,i) => $('#imp-profile-'+i).addEventListener('click', () => {
+          if (!current(choice) || importing) return;
+          selection++;
+          return previewGog(x.key, profiles);
+        }));
+        $('#imp-cancel').addEventListener('click', () => {
+          if (!current(choice)) return;
+          selection++;
+          out.innerHTML = '';
+          input.focus();
+        });
+      };
+      const previewGog = (profile, profiles) => {
+        const body = JSON.stringify({store:'gog', files, profile});
+        return previewThenApply({
+          label:'GOG games', summary:fileSummary, returnTo:input, chooseProfile,
+          changeProfile: profiles?.length > 1 ? () => chooseProfile(profiles) : null,
+          send:async (dry, ticket) => {
+            const result = await api('/import/apps' + query(dry, ticket), {method:'POST', body, headers:{'Content-Type':'application/json'}});
+            if (result?.store !== 'gog' || (dry && !result.preview_id && !Array.isArray(result.profiles)))
+              throw new Error('Couldn’t verify a GOG-only import. Update Vestigo and preview again.');
+            return result;
+          },
+        });
+      };
+      return previewGog();
+    } catch (e) { if (current(id)) showProblem(e.message); }
   });
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
