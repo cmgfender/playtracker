@@ -46,7 +46,7 @@ import { leanAway, tonight } from './tonight.js';
 import { leanToward, ruledOut, tuned } from './gametaste.js';
 import { vibeText } from './vibes.js';
 import { reviewsFor } from './steamreviews.js';
-import { askGames, libraryFacts, playsWith, WHO } from './ask-games.js';
+import { askGames, sessionRequest, libraryFacts, playsWith, WHO } from './ask-games.js';
 import { seriesSteps, afterText, isLiked, beforeSequel } from './suggest-order.js';
 import { usualNow } from './suggest-usual.js';
 import { BRAND } from '../brand.js';
@@ -528,8 +528,9 @@ export function suggest(db, opts = {}) {
   const mode = opts.mode ?? 'auto';
   const def = MODES[mode];
   if (!def) throw new HttpError(400, `mode must be one of ${Object.keys(MODES).join(', ')}`);
-  const usual = opts.usual ? usualNow(db, now) : null;
-  const given = usual ? usual.minutes : opts.minutes;
+  const session = sessionRequest(opts.q);
+  const usual = opts.usual && !session ? usualNow(db, now) : null;
+  const given = session?.minutes ?? usual?.minutes ?? opts.minutes;
   const long = given === 'long';
   let M = long ? LONG : given == null || given === '' ? null : Number(given);
   if (M != null && !(Number.isFinite(M) && M >= 5 && M <= 1440)) throw new HttpError(400, 'minutes must be 5..1440 or "long"');
@@ -547,7 +548,8 @@ export function suggest(db, opts = {}) {
   const fb = feedbackMap(db, now);
   const mood = tonight(db, now);
   const away = new Set(mood?.games.map((g) => g.id));
-  const asked = opts.q != null && opts.q !== '' ? askGames(db, opts.q, rows.filter((g) => !g.hidden && !g.all_excluded), now) : null;
+  const words = session?.rest ?? opts.q;
+  const asked = words != null && words !== '' ? askGames(db, words, rows.filter((g) => !g.hidden && !g.all_excluded), now) : null;
   // the game played most in the last three days is left for "Keep going"
   let justPlayed = null;
   if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
@@ -721,7 +723,8 @@ export function suggest(db, opts = {}) {
     typical_session_minutes: overall != null ? Math.round(overall) : null,
     picks: picks.map((c) => ({ ...pickOut(c, def), about: about.get(c.g.id) ?? null })),
     considered: scored.length,
-    asked: asked && { understood: asked.understood, ignored: asked.ignored },
+    asked: session ? { session, understood: [`${session.minutes} min to play`, ...asked?.understood || []], ignored: asked?.ignored || [] }
+      : asked && { understood: asked.understood, ignored: asked.ignored },
     tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)

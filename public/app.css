@@ -1105,6 +1105,11 @@ select.input.sm { padding-right: 26px; }
 .dash > .grid { margin: 0; }
 
 /* ---------- what should I play? (Home card and dialog) ---------- */
+.sg { container: picker / inline-size; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.sg :is(.sg-ctl, .sg-body, .sg-meta, .sg-why li, .sg-plats, .sg-note, .sg-act) > * { min-width: 0; }
+.sg-try { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sg-try .btn { min-height: 44px; }
+.sg-detail { grid-area: detail; min-width: 0; }
 .sg-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .sg-ctl .sg-sel { width: auto; min-height: 38px; }
 .sg-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 280px); gap: 14px 22px; align-items: start; }
@@ -1112,7 +1117,7 @@ select.input.sm { padding-right: 26px; }
 .sg-ask .input { flex: 1; min-width: 0; min-height: 38px; }
 .sg-note { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .sg-body > .sg-note, .sg-body > .sg-nomatch, .sg-body > .sg-foot, .sg-body > .sg-empty { grid-column: 1 / -1; margin: 0; }
-.sg-main { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-areas: "cover info" "cover act"; gap: 6px 18px; align-items: start; min-width: 0; }
+.sg-main { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-areas: "cover info" "cover detail" "cover act"; gap: 6px 18px; align-items: start; min-width: 0; }
 .sg-main.sg-skel { display: flex; gap: 18px; }
 .sg-main.sg-skel .cover { width: 112px; }
 .sg-cover { grid-area: cover; display: block; }
@@ -1160,22 +1165,48 @@ select.input.sm { padding-right: 26px; }
   .sg-alts { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
 }
 @media (max-width: 600px) {
-  .sg-main { grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "cover info" "act act"; column-gap: 14px; }
+  .sg-main { grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "cover info" "detail detail" "act act"; column-gap: 14px; }
   .sg-main.sg-skel .cover { width: 84px; }
   .sg-title { font-size: 1.125rem; }
   .sg-act { margin-top: 10px; flex-direction: column; gap: 8px; }
   .sg-act-go, .sg-act-more { flex-wrap: nowrap; }
   .sg-act .btn { flex: 1 1 0; min-width: 0; padding: 0 8px; }
   .sg-act .btn.ghost { border-color: var(--line); }
-  .sg-ctl .seg { flex: 1 1 100%; }
-  .sg-ctl .seg button { flex: 1; }
-  /* side by side on a phone; each takes a line of its own when the text is too big for two ("Best ma") */
-  .sg-ctl .sg-sel { flex: 1 1 7em; min-width: 0; }
-  .sg-ctl .sg-sel[data-sg-who] { flex: 0 1 112px; }
-  .sg-ctl .sg-sel[data-sg-mode] { flex: 1.6 1 8em; } /* (its names are the longer ones) */
 }
 @media (max-width: 420px) { .sg-act-more .btn svg { display: none; } }
-@media (max-width: 520px) { .sg-act-more { display: grid; grid-template-columns: 1fr 1fr; } }
+/* The dialog and Home have different padding. Fit the picker to the space it actually gets. */
+@container picker (max-width: 39rem) {
+  .sg .sg-body, .sg-dialog .sg-body { grid-template-columns: minmax(0, 1fr); }
+  .sg .sg-alts { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+  .sg .sg-alt-list { grid-template-columns: minmax(0, 1fr); }
+  .sg-ctl { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .sg-ctl > :is(.sg-time, [data-sg-mode], .sg-wide, [data-sg-chase], .sg-ask),
+  .sg-ctl :is([data-sg-mode], .sg-wide) + [data-sg-who] { grid-column: 1 / -1; }
+  .sg-ctl .sg-time { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .sg-ctl .sg-time button { padding-inline: 2px; min-height: 44px; min-width: 0; white-space: normal; }
+  .sg-ctl .sg-sel, .sg-ask .input { width: 100%; min-height: 44px; font-size: max(16px, 1rem); }
+  .sg-ctl [data-sg-chase] { min-height: 44px; justify-content: center; }
+  .sg-ask { display: grid; grid-template-columns: minmax(0, 1fr) 44px; max-width: none; }
+  .sg-ask .btn.icon { min-height: 44px; width: 44px; }
+  .sg-main { grid-template-columns: clamp(64px, 23cqi, 84px) minmax(0, 1fr); grid-template-areas: "cover info" "detail detail" "act act"; gap: 12px 14px; }
+  .sg-info { align-self: center; }
+  .sg-detail > :first-child { margin-top: 0; }
+  .sg-why { grid-template-columns: minmax(0, 1fr); }
+  .sg-act { display: grid; margin-top: 0; grid-template-columns: minmax(0, 1fr); }
+  .sg-act-go, .sg-act-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sg-act :is(.btn:only-child, .btn:last-child:nth-child(odd)) { grid-column: 1 / -1; }
+  .sg-act .btn { white-space: normal; padding: 6px; gap: 5px; min-width: 0; min-height: 44px; }
+  .sg-act .btn.ghost { border-color: var(--line); }
+  .sg-note .linkbtn, .sg-foot .linkbtn { min-height: 44px; }
+}
+@container picker (max-width: 18rem) {
+  .sg-ctl { grid-template-columns: minmax(0, 1fr); }
+  .sg-act .btn svg { display: none; }
+}
+@container picker (max-width: 14rem) {
+  .sg-ctl .sg-time { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sg-act-go, .sg-act-more { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- home: tracking health and what needs attention ---------- */
 .dash-h .eyebrow { margin-bottom: 4px; }
@@ -2508,7 +2539,7 @@ html.big-type :is(.page-h, .page-h > div, .row, .card-h, .ins-sh, .lg-h, .sg-why
 html.big-type .row.between { flex-wrap: wrap; }
 html.big-type .row.between > .nowrap { white-space: normal; }
 /* What should I play?: the cover stands above the reasons, which wrap to the card */
-html.big-type .sg-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cover" "info" "act"; }
+html.big-type .sg-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cover" "info" "detail" "act"; }
 html.big-type .sg-cover { width: 112px; }
 html.big-type .sg-why { grid-template-columns: minmax(0, 1fr); }
 /* an achievement's game, date and points wrap under one another */

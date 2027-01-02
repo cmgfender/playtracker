@@ -366,7 +366,9 @@ describe('What should I play?', UI, () => {
       await waitUntil(async () => (await mainTitle(page)) === 'Ori and the Will of the Wisps', { message: 'back after Undo' });
       assert.deepEqual((await S.ok('/suggest/feedback')).items, []);
       // never: until allowed again from the list
-      await card(page).locator('[data-sg-act=never]').click();
+      assert.equal(await card(page).locator('[data-sg-act=never]').count(), 0, 'no one-tap permanent dismissal');
+      await card(page).locator('[data-sg-act=tell]').click();
+      await page.locator('.modal [data-fb-say=never]').click();
       await toast(page, 'will not be suggested again');
       await waitUntil(async () => (await mainTitle(page)) !== 'Ori and the Will of the Wisps');
       await card(page).locator('[data-sg-act=manage]').click();
@@ -391,7 +393,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), ORI);
       // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
       let dlg = await more();
-      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Never suggest this game', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
       await dlg.locator('[data-fb-say=want]').click();
       assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);
@@ -485,7 +487,40 @@ describe('What should I play?', UI, () => {
     }
   });
 
-  for (const vp of [PHONE, PHONE_SMALL]) {
+  test('rainy morning, clearing the search and overriding a typed time on a phone', async () => {
+    const h = await home({ viewport: PHONE }, { minutes: 60, mode: 'auto' });
+    const { page } = h;
+    try {
+      const root = card(page);
+      const input = root.getByRole('searchbox');
+      const note = root.locator('[data-sg-asked]');
+      const selected = root.locator('.sg-time [aria-checked=true]');
+      await input.fill('Rainy morning');
+      await root.getByRole('button', { name: 'Find', exact: true }).tap();
+      await note.waitFor();
+      assert.equal(await note.locator('b').innerText(), 'Rainy morning');
+      assert.doesNotMatch(await note.innerText(), /night|didn’t match/i);
+      await input.fill('');
+      await note.waitFor({ state: 'detached' });
+      await picked(page);
+      await input.fill('I have 30 minutes');
+      await input.press('Enter');
+      await note.waitFor();
+      assert.equal(await selected.innerText(), '30m');
+      await root.locator('[data-sg-min="15"]').tap();
+      await note.waitFor({ state: 'detached' });
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await selected.innerText(), '15m');
+      await input.fill('qwerty');
+      await input.press('Enter');
+      await root.locator('.sg-try').getByText('Cozy', { exact: true }).tap();
+      await note.locator('b', { hasText: 'Cozy' }).waitFor();
+      assert.equal(await input.inputValue(), 'Cozy');
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  for (const vp of [PHONE, PHONE_SMALL, { width: 320, height: 568 }, { width: 430, height: 932 }]) {
     test(`fits a ${vp.width}px phone: no sideways scrolling, every control on screen and tappable`, async () => {
       const h = await home({ viewport: vp });
       const { page } = h;
@@ -494,16 +529,32 @@ describe('What should I play?', UI, () => {
         const o = await overflow(page, vp.width);
         assert.ok(o.doc <= vp.width + 1 && o.doc <= o.client, `document is ${o.doc}px wide; widest: ${JSON.stringify(o.culprit)}`);
         const box = await card(page).boundingBox();
-        for (const sel of ['.seg button', '[data-sg-mode]', '.sg-act .btn', '.sg-alt']) {
+        assert.ok(box.x >= -1 && box.x + box.width <= vp.width + 1, `card off screen: ${JSON.stringify(box)}`);
+        const fits = async () => {
+          const wide = await card(page).evaluate((el) => [el, ...el.querySelectorAll('.sg-ctl, .sg-time, .sg-ask, .sg-body, .sg-main, .sg-act, .sg-why, .sg-detail, .sg-meta')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => [x.className, x.scrollWidth, x.clientWidth]));
+          assert.deepEqual(wide, [], 'picker contents fit without clipping');
+        };
+        await fits();
+        for (const sel of ['.seg button', '.sg-sel', '.sg-ask .input', '.sg-ask button', '.sg-act .btn', '.sg-alt']) {
           for (const b of await card(page).locator(sel).all()) {
             const r = await b.boundingBox();
             assert.ok(r.x >= box.x - 1 && r.x + r.width <= box.x + box.width + 1, `${sel} inside the card (${JSON.stringify(r)})`);
-            assert.ok(r.height >= 31, `${sel} is ${r.height}px tall`);
+            assert.ok(r.x >= -1 && r.x + r.width <= vp.width + 1, `${sel} in viewport`);
+            assert.ok(r.height >= 44, `${sel} is ${r.height}px tall`);
           }
         }
         const first = await mainTitle(page);
         await card(page).locator('[data-sg-act=again]').tap();
         await waitUntil(async () => (await mainTitle(page)) !== first, { message: 'rerolled by tap' });
+        await card(page).locator('[data-sg-mode]').selectOption('new');
+        await picked(page);
+        await page.evaluate(() => {
+          document.documentElement.classList.add('big-type', 'in-app');
+          document.documentElement.style.fontSize = '26px';
+          document.querySelector('.sg-title a').textContent = 'The Wolf Among Us Remastered';
+          document.querySelector('.sg-why li span').textContent = 'Sessions here run about 22m, fitting in 30m';
+        });
+        await fits();
         clean(h);
       } finally { await h.close(); }
     });
