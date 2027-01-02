@@ -77,6 +77,58 @@ function savedWeek(db, today) {
   return out;
 }
 
+/** A cover at a widget's size for a game's id, or null. */
+function coversOf(db) {
+  const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
+  return (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
+}
+
+/** The games finished in a year, by the rule Year in review counts them by, or a widget and the page disagree. */
+const finishedCount = (db, year) => new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
+
+/** The year so far and the game to play next: what Home Assistant asks for too (homeGlance), without the slower rest. */
+function yearAndNext(db, weekStartsOn, now) {
+  const today = dayKey(now);
+  return memo(db, `glance-year:${today}:${weekStartsOn}`, () => {
+    const year = Number(today.slice(0, 4));
+    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
+    const finished = finishedCount(db, year);
+    let next = null;
+    try {
+      const pick = suggest(db, { mode: 'auto', count: 1, now }).picks?.[0];
+      if (pick) next = { game_id: pick.game_id, title: pick.title, reason: pick.reasons?.[0]?.text || null };
+    } catch { /* an empty library has nothing to suggest */ }
+    return { year, minutes: ys.total_minutes, games: ys.games_played, finished, top: ys.top_games || [], next };
+  });
+}
+
+/**
+ * The year the Your year widget shows: the running one, or in January, until its first tracked play, the
+ * one just over (else the widget is a zero over an empty grid). The widget names the year it is given.
+ * Home Assistant's "this year" stays the running year (homeGlance).
+ */
+function yearShown(db, sofar, weekStartsOn, now) {
+  if (sofar.minutes || new Date(now).getMonth() !== 0) return sofar;
+  const year = sofar.year - 1;
+  const ys = computeStats(db, { range: `year:${year}`, weekStartsOn, estimates: 'exclude', now, named: true });
+  return ys.total_minutes ? { year, minutes: ys.total_minutes, games: ys.games_played, finished: finishedCount(db, year), top: ys.top_games || [] } : sofar;
+}
+
+/** The game to play next with its cover, unless it is the one in hand already. */
+const upNext = (next, playingId, coverOf) => (next && next.game_id !== playingId ? { ...next, cover: coverOf(next.game_id) } : null);
+
+/** The part of glance() Home Assistant shows, asked for after every change: { today, week, year, up_next }, the same figures. */
+export function homeGlance(db, { weekStartsOn = 1, now = Date.now() } = {}) {
+  const b = brief(db, { now });
+  const { minutes, finished, next } = yearAndNext(db, weekStartsOn, now);
+  return {
+    today: { minutes: b?.today?.minutes ?? 0 },
+    week: { minutes: b?.minutes ?? 0, usual_minutes: b?.usual_week_minutes ?? null },
+    year: { minutes, finished },
+    up_next: upNext(next, b?.games?.[0]?.game_id, coversOf(db)),
+  };
+}
+
 /**
  * { generated_at, day, week, today, streak, milestones, playing, up_next, lookback, year, lifetime, games }
  * (the shape is in the route's docs). `nowPlaying` is the sync service's live presence (a list).
@@ -84,18 +136,15 @@ function savedWeek(db, today) {
 export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now(), hide = '' } = {}) {
   const hidden = hiddenKinds(hide);
   const today = dayKey(now);
-  const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
-  const coverOf = (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
+  const coverOf = coversOf(db);
   const b = brief(db, { now });
   const live = nowPlaying.find((p) => p.game_id != null && !hiddenGames(db).has(p.game_id)) || null;
 
   // the slower parts change only with the data or the day
   const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
-    const year = Number(today.slice(0, 4));
-    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
+    const { next, ...sofar } = yearAndNext(db, weekStartsOn, now);
+    const { year, minutes, games, finished, top } = yearShown(db, sofar, weekStartsOn, now);
     const heat = heatmap(db, { year, estimates: 'exclude' });
-    // (the games Year in review counts: by the same rule, or a widget and the page disagree)
-    const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
     const ms = milestones(db, { now, limit: 1, named: true });
     const lb = lookback(db, { now });
     // Match the TV's priority. A trophy can stand on its own without inventing minutes.
@@ -108,11 +157,6 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     const total = new Map(db.prepare(`SELECT g.id, g.status, (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) m FROM games g WHERE g.id IN (${marks})`).all(...ids).map((x) => [x.id, x]));
     const achieved = new Map(db.prepare(`SELECT e.game_id, SUM(a.unlocked) unlocked, COUNT(*) total FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND e.game_id IN (${marks}) GROUP BY e.game_id`).all(...ids).map((x) => [x.game_id, x]));
-    let next = null;
-    try {
-      const pick = suggest(db, { mode: 'auto', count: 1, now }).picks?.[0];
-      if (pick) next = { game_id: pick.game_id, title: pick.title, reason: pick.reasons?.[0]?.text || null };
-    } catch { /* an empty library has nothing to suggest */ }
     return {
       savedWeek: savedWeek(db,today),
       memories: memories.map(({game_id, title, day, event, minutes, unlocks}) =>
@@ -125,10 +169,10 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
         years: lb.month.years.slice(0, 3).map((y) => ({ year: y.year, years_ago: y.years_ago, minutes: y.minutes, games: y.games, top: y.top[0] ? { game_id: y.top[0].game_id, title: y.top[0].title, minutes: y.top[0].minutes } : null })),
       },
       year: {
-        year, minutes: ys.total_minutes, games: ys.games_played, finished,
+        year, minutes, games, finished,
         best_week: bestWeek(heat.days, weekStartsOn),
         days: heat.days,
-        top: (ys.top_games || []).slice(0, 3).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes })),
+        top: top.slice(0, 3).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes })),
       },
       lifetime: (({ total_minutes: minutes, games }) => ({ minutes, games }))(lifetime(db)),
       games: recent.map((r) => {
@@ -158,7 +202,6 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
       forecast: f?.available ? { state: f.state, percent: f.percent, remaining_minutes: f.remaining_minutes, weeks: f.weeks, text: f.text } : null,
     };
   }
-  const n = daily.next && daily.next.game_id !== playing?.game_id ? daily.next : null;
   const lastYear = b?.last_year;
   return trimGlance({
     generated_at: now, day: today,
@@ -173,7 +216,7 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     streak: daily.streak,
     milestones: daily.milestones.filter(showsTrophy(hidden)).slice(0, 2),
     playing,
-    up_next: n ? { ...n, cover: coverOf(n.game_id) } : null,
+    up_next: upNext(daily.next, playing?.game_id, coverOf),
     lookback: {
       last_year: lastYear ? { game_id: lastYear.game_id, title: lastYear.title, minutes: lastYear.game_minutes, estimated: lastYear.estimated, cover: coverOf(lastYear.game_id) } : null,
       month: daily.lookback.month,

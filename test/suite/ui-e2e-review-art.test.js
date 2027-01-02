@@ -28,7 +28,7 @@ async function open(path, { app = true, theme = 'dark', viewport = PHONE } = {})
 
 describe('the top game in the reviews', UI, () => {
   for (const theme of ['dark', 'light']) test(`${theme}: the card is lit by its art and its words stand out`, async () => {
-    const { year } = S.app.db.prepare("SELECT strftime('%Y', max(started_at) / 1000, 'unixepoch') AS year FROM sessions").get();
+    const year = new Date(Date.now() - 60 * 864e5).getFullYear(); // (in early January the top game of the new year can be one without art)
     const h = await open(`/wrapped/${year}`, { theme });
     try {
       const card = h.page.locator('.wcard.g2');
