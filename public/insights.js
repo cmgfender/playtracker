@@ -640,8 +640,9 @@ registerChart('erastrip', ({ eras: reigns, from, to, through }, opts, box) => {
   // the rest of the year (Year in review): months still to come
   if (monthNo(to) < last) marks += `<rect class="era-future" x="${r1(x0(to) + mw + gap / 2)}" y="0.5" width="${r1((last - monthNo(to)) * mw - gap)}" height="${H - 1}" rx="7"/>`;
   for (const e of eras) {
-    const x = x0(e.from) + gap / 2;
-    const w = Math.max(1, e.months * mw - gap);
+    // (by year, a year that has only begun would be a sliver nobody can press: it takes a little of the year before)
+    const w = Math.max(yearly ? 5 : 1, e.months * mw - gap);
+    const x = Math.max(0, Math.min(x0(e.from) + gap / 2, W - gap / 2 - w));
     const rect = `x="${r1(x)}" y="0" width="${r1(w)}" height="${H}" rx="${r1(Math.min(7, w / 3))}"`;
     const tip = esc(yearly ? yearTip(e) : eraTip(e));
     if (e.kind === 'break') {

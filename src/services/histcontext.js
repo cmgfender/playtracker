@@ -51,6 +51,10 @@ export function periodStart(db, entry, h, start, end) {
   return before ? start : rel;
 }
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io' };
+// these games come from files too, and then it is the file that says it
+const ACCOUNT_ONLY = { __proto__: null, nintendo: 'Nintendo', gog: 'GOG', epic: 'Epic' };
+/** Who says when a copy was played, or null when it was a file. */
+const saysWho = (platform, account) => PLATFORM[platform] || (account ? ACCOUNT_ONLY[platform] : null) || null;
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -68,7 +72,7 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
   const h = JSON.parse(e.hist || '{}');
   const acc = (() => { try { return JSON.parse(e.account_state || '{}'); } catch { return {}; } })();
   const ts = h.tracking_start || e.first_seen_at;
-  const where = PLATFORM[e.platform] || null;
+  const where = saysWho(e.platform, e.account_id != null);
   const meta = db.prepare(`SELECT release_date, name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(e.game_id);
   // unlocks before tracking began (the ones that say when the history was played)
   const unl = db.prepare('SELECT name, unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at').all(entryId)
@@ -147,7 +151,7 @@ export function conflicts(ctx, h, w) {
   // (a file's days of play - a diary, the day you started it - are no achievements)
   const known = new Set(ctx.unlocks.times);
   const unlocked = (list) => !ctx.anchor_times?.length || list.some((x) => known.has(x));
-  const where = PLATFORM[ctx.platform] || 'The import';
+  const where = saysWho(ctx.platform, ctx.account_name != null) || 'The import';
   if (s != null) {
     const before = times.filter((t) => t < s - DAY);
     if (before.length) out.push({ kind: 'unlocks_before', at: before[0], n: before.length, text: unlocked(before) ? `${plural(before.length, 'achievement')} unlocked before this start, the first on ${fmt(before[0])}` : `Your imported file has it played on ${fmt(before[0])}, before this start` });

@@ -465,7 +465,10 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.ok(await n('ach', '.ach-row') >= 3, 'rarest unlocks');
       assert.ok(await n('ach', '.item .badge.good') >= 1, 'recently completed');
       assert.equal(await n('yoy', '.chart.lines svg'), 1, 'year over year');
-      assert.match(await sec('yoy').locator('.ins-lead').innerText(), /so far/);
+      // (on January 1 nothing is played in the new year yet: the lead is about the year just over, which is whole)
+      const latest = Number(S.db.prepare('SELECT MAX(day) d FROM play_days WHERE excluded = 0').get().d.slice(0, 4));
+      const lead = await sec('yoy').locator('.ins-lead').innerText();
+      assert.ok(lead.includes(latest === YEAR ? `in ${latest} so far` : `in ${latest} —`), lead);
       assert.ok(await n('library', '.mrow') >= 4, 'status and platform rows');
       assert.equal(await n('library', '.chart.scatter svg'), 1, 'completion vs hours');
       assert.equal(await page.locator('#view .ins-none', { hasText: 'Couldn’t load' }).count(), 0);
