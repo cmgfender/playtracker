@@ -30,9 +30,10 @@ export function pcProgram(t) {
 // may contradict the player we requested. Older replies may omit both.
 function otherPlayer(obj, xuid) {
   if (xuid == null) return false;
-  const player = obj.xuid ?? obj.Xuid ?? obj.XUID;
-  const grouped = String(obj.arrangebyfield ?? '').toLowerCase() === 'xuid' ? obj.arrangebyfieldid : null;
-  return (player != null && String(player) !== String(xuid)) || (grouped != null && String(grouped) !== String(xuid));
+  const different = value => value != null && String(value) !== String(xuid);
+  if (different(obj.xuid) || different(obj.Xuid) || different(obj.XUID)) return true;
+  const byPlayer = [obj.arrangebyfield,obj.arrangeByField,obj.ArrangeByField].some(field => String(field).toLowerCase() === 'xuid');
+  return byPlayer && [obj.arrangebyfieldid,obj.arrangeByFieldId,obj.arrangeByFieldID,obj.ArrangeByFieldId].some(different);
 }
 
 /** Is this a reply with a list of stats (empty or not), and not an empty or error answer in its place? */
@@ -119,14 +120,16 @@ export function batchMinutes(reply, ids, xuid = null) {
   const found = new Map();
   const echoed = new Set();
   let arranged = false;
-  const walk = (o, d = 0) => {
+  const walk = (o, d = 0, groupTitle = null) => {
     if (!o || typeof o !== 'object' || d > 10) return;
-    if (Array.isArray(o)) { for (const v of o) walk(v, d + 1); return; }
+    if (Array.isArray(o)) { for (const v of o) walk(v, d + 1, groupTitle); return; }
     if (otherPlayer(o, xuid)) return;
     // the stats service arranged its answer by our player: it understood the request, and a
     // title absent from the stats has no playtime stat (many Xbox 360 and PC titles)
     if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
-    const id = o.titleid ?? o.titleId ?? o.TitleId;
+    const ownTitle = o.titleid ?? o.titleId ?? o.TitleId;
+    if (groupTitle != null && ownTitle != null && String(ownTitle) !== String(groupTitle)) return;
+    const id = ownTitle ?? groupTitle;
     const name = String(o.name ?? o.Name ?? '').toLowerCase();
     // the Hero group of a title the service returns no stat for comes back echoed, with an empty
     // stat list (live, Dec 18 2026: ten titles as ten empty groups and no stat list at all). The
@@ -140,7 +143,9 @@ export function batchMinutes(reply, ids, xuid = null) {
       if (value != null) found.set(key, found.has(key) && found.get(key) !== value ? NaN : value);
       return;
     }
-    for (const v of Object.values(o)) walk(v, d + 1);
+    // Only a named Hero group can lend its title to a nested stat.
+    const parent = name === 'hero' ? id : groupTitle;
+    for (const v of Object.values(o)) walk(v, d + 1, parent);
   };
   walk(reply);
   // Resolve just the affected titles with the single-game endpoint.
@@ -346,11 +351,27 @@ function xboxArt(images) {
   return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
 }
 
-/** Find the signed-in player's xuid in a titleHistory / presence reply. */
-function xuidOf(d) {
-  const b = unwrap(d);
-  const x = b?.xuid ?? (Array.isArray(b) ? b[0]?.xuid : b?.people?.[0]?.xuid);
-  return x != null ? String(x) : null;
+// A title list has one owner. Presence can list several people, but only
+// one row may match the saved owner. Never prefer one spelling over another.
+function profileId(row) {
+  const ids = [row?.xuid, row?.Xuid, row?.XUID].filter(v => v != null);
+  if (!ids.length) return null;
+  if (ids.some(v => (typeof v !== 'string' && !Number.isSafeInteger(v)) ||
+    !/^[1-9]\d*$/.test(String(v)) || String(v) !== String(ids[0]))) {
+    throw new ProviderError('Xbox did not identify one player.');
+  }
+  return String(ids[0]);
+}
+
+function xboxProfile(data, expected = null) {
+  const top = profileId(data);
+  const people = Array.isArray(data) ? data : data?.people ?? [data];
+  if (!Array.isArray(people)) throw new ProviderError('Xbox did not identify one player.');
+  const matches = expected == null ? people : people.filter(p => profileId(p) === String(expected));
+  if (matches.length !== 1 || !matches[0]) throw new ProviderError('Xbox did not identify one player.');
+  const id = profileId(matches[0]);
+  if (top && id && top !== id) throw new ProviderError('Xbox did not identify one player.');
+  return { person: matches[0], id: id ?? top };
 }
 
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
@@ -444,11 +465,9 @@ export const xbox = {
 
   async owner(account, http) {
     const raw = await http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: envelopeCode });
-    const data = unwrap(raw);
-    const people = Array.isArray(data) ? data : data?.people || [data];
-    const id = Array.isArray(people) && people.length === 1 && people[0]?.xuid;
-    if (!id || !/^[1-9]\d*$/.test(String(id)) || (typeof id !== 'string' && !Number.isSafeInteger(id))) throw new ProviderError('Xbox did not identify one player.');
-    return String(id);
+    const { id } = xboxProfile(unwrap(raw));
+    if (!id) throw new ProviderError('Xbox did not identify one player.');
+    return id;
   },
 
   async fetchLibrary(account, ctx) {
@@ -465,7 +484,8 @@ export const xbox = {
     const verify = account.state.verify_xuid;
     // (and with several accounts here, a new one must not be one of the others under another key)
     const ask = verify || (!account.state.xuid && ctx.several?.());
-    let player = xuidOf(hist);
+    const history = unwrap(hist);
+    let player = history?.people != null ? xboxProfile(history).id : profileId(history);
     if (!player && ask) {
       try { player = await this.owner(account, ctx.http); } catch (err) {
         // (one that was read before goes on without: its games are here already)
@@ -1064,12 +1084,13 @@ export const xbox = {
     if (account.state.verify_xuid) return null;
     if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 1) < 3) return null; // leave room for syncs
     const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: laterCode });
-    const data = unwrap(raw);
-    const people = Array.isArray(data) ? data : data?.people || [data];
-    const me = account.state.xuid
-      ? people.find(p => String(p?.xuid) === String(account.state.xuid))
-      : people.length === 1 ? people[0] : null;
-    if (!me) return { playing: [], unverified: true, unavailable: 'Xbox could not confirm your profile.', shape: outline(raw) };
+    let profile;
+    try { profile = xboxProfile(unwrap(raw), account.state.xuid); }
+    catch (err) {
+      if (!(err instanceof ProviderError)) throw err;
+      return { playing: [], unverified: true, unavailable: 'Xbox could not confirm your profile.', shape: outline(raw) };
+    }
+    const { person: me, id: player } = profile;
     const playing = [];
     const seen = []; // everything reported, for diagnostics (which titles were skipped and why)
     for (const d of me?.devices || []) {
@@ -1086,7 +1107,7 @@ export const xbox = {
       }
     }
     // no devices at all: keep the reply's outline so diagnostics show what came back
-    return { playing, seen, online: me?.state || null, ...(me?.devices ? {} : { shape: outline(raw) }), ...(xuidOf(raw) && !account.state.xuid ? { state: { xuid: xuidOf(raw) } } : {}) };
+    return { playing, seen, online: me?.state || null, ...(me?.devices ? {} : { shape: outline(raw) }), ...(player && !account.state.xuid ? { state: { xuid: player } } : {}) };
   },
 
   async enrich(account, entries, ctx) {
